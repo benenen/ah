@@ -25,6 +25,46 @@ func putSyncFile(t *testing.T, root, name, data string) {
 	}
 }
 
+func TestDirectoryDiffBatchedPreviewMatchesLocal(t *testing.T) {
+	dir := t.TempDir()
+	source, target := filepath.Join(dir, "src"), filepath.Join(dir, "dst")
+	for i := range 34 {
+		name := fmt.Sprintf("file-%02d", i)
+		putSyncFile(t, source, name, "same")
+		if i%3 == 0 {
+			putSyncFile(t, target, name, "different")
+		} else if i%3 == 1 {
+			putSyncFile(t, target, name, "same")
+		}
+	}
+	putSyncFile(t, source, "nested/child", "child")
+	putSyncFile(t, target, "ignored/child", "keep")
+	putSyncFile(t, target, "destination-only", "keep")
+	if err := os.Symlink("nested", filepath.Join(source, "tree-link")); err != nil {
+		t.Skip(err)
+	}
+	opts := SyncOptions{TreeOptions: TreeOptions{Exclude: []string{"ignored/"}}}
+	preview := func(src, dst *sftp.Client) []PlanEntry {
+		t.Helper()
+		var plan []PlanEntry
+		err := DiffDirectories(context.Background(), src, dst, source, target, opts, func(e PlanEntry) error {
+			plan = append(plan, e)
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return plan
+	}
+	want := preview(nil, nil)
+	remote := delayedSFTP(t, 3*time.Millisecond)
+	for _, clients := range [][2]*sftp.Client{{nil, remote}, {remote, nil}, {remote, remote}} {
+		if got := preview(clients[0], clients[1]); !reflect.DeepEqual(got, want) {
+			t.Fatalf("plan with SFTP differs from local plan\ngot  %+v\nwant %+v", got, want)
+		}
+	}
+}
+
 func TestDirectoryDiffAndSync(t *testing.T) {
 	for _, direction := range []string{"local-local", "local-remote", "remote-local", "remote-remote"} {
 		t.Run(direction, func(t *testing.T) {
@@ -152,7 +192,7 @@ func TestDirectorySyncRejectsConflictAndOverlapBeforeWriting(t *testing.T) {
 }
 
 func TestDirectorySyncFailureRetainsExtras(t *testing.T) {
-	for _, failure := range []string{"guard", "cancel", "source-change"} {
+	for _, failure := range []string{"guard", "cancel", "source-add", "source-resize", "source-time", "source-mode"} {
 		t.Run(failure, func(t *testing.T) {
 			dir := t.TempDir()
 			source, target := filepath.Join(dir, "src"), filepath.Join(dir, "dst")
@@ -171,8 +211,27 @@ func TestDirectorySyncFailureRetainsExtras(t *testing.T) {
 				}
 			case "cancel":
 				opts.Progress = func(int64, int64) { cancel() }
-			case "source-change":
-				opts.Progress = func(int64, int64) { putSyncFile(t, source, "later", "added during sync") }
+			case "source-add", "source-resize", "source-time", "source-mode":
+				putSyncFile(t, source, "same", "before")
+				putSyncFile(t, target, "same", "before")
+				opts.Progress = func(int64, int64) {
+					name := filepath.Join(source, "same")
+					switch failure {
+					case "source-add":
+						putSyncFile(t, source, "later", "added during sync")
+					case "source-resize":
+						putSyncFile(t, source, "same", "grown during sync")
+					case "source-time":
+						stamp := time.Unix(1700000000, 0)
+						if err := os.Chtimes(name, stamp, stamp); err != nil {
+							t.Fatal(err)
+						}
+					case "source-mode":
+						if err := os.Chmod(name, 0400); err != nil {
+							t.Fatal(err)
+						}
+					}
+				}
 			}
 			_, err := SyncDirectories(ctx, nil, nil, source, target, opts)
 			if err == nil {

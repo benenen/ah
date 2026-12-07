@@ -196,15 +196,7 @@ func CopyTree(ctx context.Context, src, dst *sftp.Client, source, target string,
 	defer func() {
 		for i := len(created) - 1; i >= 0; i-- {
 			d := created[i]
-			dirPath := targetFS.below(target, d.rel)
-			if opts.PreserveTimes && err == nil {
-				if timeErr := targetFS.Chtimes(dirPath, d.modTime, d.modTime); timeErr != nil {
-					err = fmt.Errorf("set directory timestamps: %w", timeErr)
-				}
-			}
-			if chmodErr := targetFS.Chmod(dirPath, d.mode.Perm()); chmodErr != nil && err == nil {
-				err = fmt.Errorf("set directory permissions: %w", chmodErr)
-			}
+			err = targetFS.finalizeDirectory(targetFS.below(target, d.rel), d.mode, d.modTime, opts.PreserveTimes, err)
 		}
 	}()
 	var copied int64
@@ -263,6 +255,18 @@ func CopyTree(ctx context.Context, src, dst *sftp.Client, source, target string,
 		opts.Progress(0, 0)
 	}
 	return result, nil
+}
+
+func (f filesystem) finalizeDirectory(name string, mode os.FileMode, mtime time.Time, preserveTimes bool, priorErr error) error {
+	if preserveTimes && priorErr == nil {
+		if err := f.Chtimes(name, mtime, mtime); err != nil {
+			priorErr = fmt.Errorf("set directory timestamps: %w", err)
+		}
+	}
+	if err := f.Chmod(name, mode.Perm()); err != nil && priorErr == nil {
+		return fmt.Errorf("set directory permissions: %w", err)
+	}
+	return priorErr
 }
 
 func (f filesystem) clean(p string) string {

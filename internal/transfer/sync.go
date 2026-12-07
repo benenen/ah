@@ -7,8 +7,10 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/pkg/sftp"
@@ -38,7 +40,7 @@ type directoryPlan struct {
 func DiffDirectories(ctx context.Context, src, dst *sftp.Client, source, target string, opts SyncOptions, emit func(PlanEntry) error) (err error) {
 	defer closeOnCancel(ctx, src, dst)(&err)
 	tf := filesystem{dst}
-	p, err := planDirectories(ctx, filesystem{src}, tf, source, target, opts)
+	p, err := planDirectories(ctx, filesystem{src}, tf, source, target, opts, true)
 	if err != nil {
 		return err
 	}
@@ -52,17 +54,7 @@ func DiffDirectories(ctx context.Context, src, dst *sftp.Client, source, target 
 				return relErr
 			}
 			if to, ok := p.targetEntries[rel]; ok && to.info.Mode().IsRegular() {
-				backups, bErr := tf.Backups(e.Target)
-				if bErr != nil {
-					return bErr
-				}
-				count := len(backups) - opts.BackupKeep + 1
-				for i := 0; i < count; i++ {
-					if err := emit(PlanEntry{Action: "prune-backup", Target: backups[i]}); err != nil {
-						return err
-					}
-				}
-				if err := emit(PlanEntry{Action: "backup", Target: e.Target}); err != nil {
+				if err := tf.planBackup(e.Target, opts.BackupKeep, emit); err != nil {
 					return err
 				}
 			}
@@ -79,7 +71,7 @@ func DiffDirectories(ctx context.Context, src, dst *sftp.Client, source, target 
 func SyncDirectories(ctx context.Context, src, dst *sftp.Client, source, target string, opts SyncOptions) (result TreeResult, err error) {
 	defer closeOnCancel(ctx, src, dst)(&err)
 	sf, tf := filesystem{src}, filesystem{dst}
-	p, err := planDirectories(ctx, sf, tf, source, target, opts)
+	p, err := planDirectories(ctx, sf, tf, source, target, opts, false)
 	if err != nil {
 		return result, err
 	}
@@ -105,16 +97,8 @@ func SyncDirectories(ctx context.Context, src, dst *sftp.Client, source, target 
 		}
 		for i := len(created) - 1; i >= 0; i-- {
 			rel := created[i]
-			dirPath := tf.below(p.target, rel)
-			if opts.PreserveTimes && err == nil {
-				mtime := p.sourceEntries[rel].info.ModTime()
-				if timeErr := tf.Chtimes(dirPath, mtime, mtime); timeErr != nil {
-					err = fmt.Errorf("set directory timestamps: %w", timeErr)
-				}
-			}
-			if chmodErr := tf.Chmod(dirPath, p.sourceEntries[rel].info.Mode().Perm()); chmodErr != nil && err == nil {
-				err = fmt.Errorf("set directory permissions: %w", chmodErr)
-			}
+			info := p.sourceEntries[rel].info
+			err = tf.finalizeDirectory(tf.below(p.target, rel), info.Mode(), info.ModTime(), opts.PreserveTimes, err)
 		}
 	}()
 	for _, e := range p.changes {
@@ -170,7 +154,7 @@ func SyncDirectories(ctx context.Context, src, dst *sftp.Client, source, target 
 		return result, nil
 	}
 	// Refuse pruning if the source inventory changed after the comparison/copy.
-	current, err := scanDirectory(ctx, sf, p.source, opts.Exclude, false, false)
+	current, err := scanDirectory(ctx, sf, p.source, opts.Exclude, false, false, false)
 	if err != nil {
 		return result, err
 	}
@@ -228,7 +212,7 @@ func SyncDirectories(ctx context.Context, src, dst *sftp.Client, source, target 
 	return result, nil
 }
 
-func planDirectories(ctx context.Context, sf, tf filesystem, source, target string, opts SyncOptions) (p directoryPlan, err error) {
+func planDirectories(ctx context.Context, sf, tf filesystem, source, target string, opts SyncOptions, readOnly bool) (p directoryPlan, err error) {
 	if err := ValidateExcludes(opts.Exclude); err != nil {
 		return p, err
 	}
@@ -245,11 +229,11 @@ func planDirectories(ctx context.Context, sf, tf filesystem, source, target stri
 		return p, fmt.Errorf("source and destination directories must not overlap")
 	}
 	p.source, p.target = source, target
-	p.sourceEntries, err = scanDirectory(ctx, sf, source, opts.Exclude, false, false)
+	p.sourceEntries, err = scanDirectory(ctx, sf, source, opts.Exclude, false, false, readOnly)
 	if err != nil {
 		return p, fmt.Errorf("source: %w", err)
 	}
-	p.targetEntries, err = scanDirectory(ctx, tf, target, opts.Exclude, true, opts.BackupKeep > 0)
+	p.targetEntries, err = scanDirectory(ctx, tf, target, opts.Exclude, true, opts.BackupKeep > 0, readOnly)
 	if err != nil {
 		return p, fmt.Errorf("destination: %w", err)
 	}
@@ -327,19 +311,31 @@ func planDirectories(ctx context.Context, sf, tf filesystem, source, target stri
 	return p, nil
 }
 
-func scanDirectory(ctx context.Context, f filesystem, root string, patterns []string, allowMissing, protectBackups bool) (map[string]directoryEntry, error) {
+func scanDirectory(ctx context.Context, f filesystem, root string, patterns []string, allowMissing, protectBackups, readOnly bool) (map[string]directoryEntry, error) {
 	entries := map[string]directoryEntry{}
-	var walk func(string) error
-	walk = func(rel string) error {
+	var pipeline bool
+	var walk func(string, os.FileInfo) error
+	walk = func(rel string, info os.FileInfo) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		info, err := f.Lstat(f.below(root, rel))
-		if err != nil {
-			if rel == "" && allowMissing && os.IsNotExist(err) {
-				return nil
+		if info == nil {
+			var err error
+			var start time.Time
+			if rel == "" && readOnly && f.client != nil {
+				start = time.Now()
 			}
-			return err
+			info, err = f.Lstat(f.below(root, rel))
+			if err != nil {
+				if rel == "" && allowMissing && os.IsNotExist(err) {
+					return nil
+				}
+				return err
+			}
+			if !start.IsZero() {
+				// Serial stats are cheaper on very low latency connections.
+				pipeline = time.Since(start) >= time.Millisecond
+			}
 		}
 		if rel == "" && !info.IsDir() {
 			return fmt.Errorf("expected directory: %s", root)
@@ -354,17 +350,63 @@ func scanDirectory(ctx context.Context, f filesystem, root string, patterns []st
 		if err != nil {
 			return err
 		}
-		for _, child := range children {
-			if err := validateEntryName(child.Name(), f); err != nil {
-				return err
+		for children := range slices.Chunk(children, 256) {
+			var stats []directoryStat
+			if pipeline && len(children) >= 16 {
+				stats = statDirectoryFiles(ctx, f, f.below(root, rel), children)
 			}
-			if err := walk(path.Join(rel, child.Name())); err != nil {
-				return err
+			for i, child := range children {
+				if err := validateEntryName(child.Name(), f); err != nil {
+					return err
+				}
+				var info os.FileInfo
+				if readOnly && f.client == nil && child.Mode().IsRegular() {
+					// Local ReadDir already obtained this metadata with lstat.
+					info = child
+				} else if stats != nil {
+					if stats[i].err != nil {
+						return stats[i].err
+					}
+					info = stats[i].info
+				}
+				if err := walk(path.Join(rel, child.Name()), info); err != nil {
+					return err
+				}
 			}
 		}
 		return nil
 	}
-	return entries, walk("")
+	return entries, walk("", nil)
+}
+
+type directoryStat struct {
+	info os.FileInfo
+	err  error
+}
+
+// SFTP can overlap metadata requests on one connection. Only prefetch file
+// entries and recheck any directory immediately before walking into it.
+func statDirectoryFiles(ctx context.Context, f filesystem, dir string, children []os.FileInfo) []directoryStat {
+	stats := make([]directoryStat, len(children))
+	var pending sync.WaitGroup
+	for i, child := range children {
+		if !child.Mode().IsRegular() || validateEntryName(child.Name(), f) != nil {
+			continue
+		}
+		pending.Go(func() {
+			if err := ctx.Err(); err != nil {
+				stats[i].err = err
+				return
+			}
+			info, err := f.Lstat(f.join(dir, child.Name()))
+			if err == nil && info.IsDir() {
+				info = nil
+			}
+			stats[i] = directoryStat{info: info, err: err}
+		})
+	}
+	pending.Wait()
+	return stats
 }
 
 func canonicalDirectoryRoot(f filesystem, value string) (string, error) {

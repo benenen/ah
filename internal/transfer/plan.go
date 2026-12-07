@@ -167,17 +167,7 @@ func Plan(ctx context.Context, src, dst *sftp.Client, source, target string, rec
 				if !existing.Mode().IsRegular() {
 					return fmt.Errorf("cannot back up non-regular destination: %s", to)
 				}
-				backups, err := tf.Backups(to)
-				if err != nil {
-					return err
-				}
-				count := len(backups) - opts.BackupKeep + 1
-				for i := 0; i < count; i++ {
-					if err := emit(PlanEntry{Action: "prune-backup", Target: backups[i]}); err != nil {
-						return err
-					}
-				}
-				if err := emit(PlanEntry{Action: "backup", Target: to}); err != nil {
+				if err := tf.planBackup(to, opts.BackupKeep, emit); err != nil {
 					return err
 				}
 			}
@@ -207,4 +197,17 @@ func Plan(ctx context.Context, src, dst *sftp.Client, source, target string, rec
 		return emit(PlanEntry{Action: action, Source: from, Target: to})
 	}
 	return walk(source, target, "", info)
+}
+
+func (f filesystem) planBackup(target string, keep int, emit func(PlanEntry) error) error {
+	backups, err := f.Backups(target)
+	if err != nil {
+		return err
+	}
+	for _, old := range backups[:max(0, len(backups)-keep+1)] {
+		if err := emit(PlanEntry{Action: "prune-backup", Target: old}); err != nil {
+			return err
+		}
+	}
+	return emit(PlanEntry{Action: "backup", Target: target})
 }
