@@ -8,6 +8,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -95,12 +96,19 @@ func (w *notifyWriter) Write(p []byte) (int, error) {
 }
 
 func TestPollByteDrainsBufferedBytesOnHUP(t *testing.T) {
+	for _, payload := range []string{"", "x", "ok", "中文", strings.Repeat("0123", 256)} {
+		checkPollByteDrain(t, payload)
+	}
+}
+
+func checkPollByteDrain(t *testing.T, payload string) {
+	t.Helper()
 	r, w, err := os.Pipe()
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer r.Close()
-	if _, err := w.Write([]byte("ok")); err != nil {
+	if _, err := w.WriteString(payload); err != nil {
 		t.Fatal(err)
 	}
 	if err := w.Close(); err != nil {
@@ -118,7 +126,7 @@ func TestPollByteDrainsBufferedBytesOnHUP(t *testing.T) {
 		}
 		got = append(got, b)
 	}
-	if string(got) != "ok" {
-		t.Fatalf("got %q, want %q", got, "ok")
+	if string(got) != payload {
+		t.Fatalf("got %d bytes, want %d", len(got), len(payload))
 	}
 }

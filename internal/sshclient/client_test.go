@@ -377,6 +377,13 @@ func TestDialRejectsInvalidOptionShell(t *testing.T) {
 }
 
 func TestDialTimeoutErrorDescribesStageAndHint(t *testing.T) {
+	for _, budget := range []time.Duration{35 * time.Millisecond, 80 * time.Millisecond, 160 * time.Millisecond} {
+		t.Run(budget.String(), func(t *testing.T) { checkHandshakeTimeout(t, budget) })
+	}
+}
+
+func checkHandshakeTimeout(t *testing.T, budget time.Duration) {
+	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -399,7 +406,7 @@ func TestDialTimeoutErrorDescribesStageAndHint(t *testing.T) {
 
 	addr := ln.Addr().(*net.TCPAddr)
 	c := config.Connection{Host: "127.0.0.1", Port: addr.Port, User: "tester"}
-	_, err = sshclient.Dial(context.Background(), c, sshclient.Options{Timeout: 80 * time.Millisecond})
+	_, err = sshclient.Dial(context.Background(), c, sshclient.Options{Timeout: budget})
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("expected DeadlineExceeded, got: %v", err)
 	}

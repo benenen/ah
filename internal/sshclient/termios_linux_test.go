@@ -23,24 +23,18 @@ func TestTerminalModesForwardUTF8AndRemappedErase(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	state.Iflag |= unix.IUTF8
-	state.Cc[unix.VERASE] = 0x08
-	if err := unix.IoctlSetTermios(fd, unix.TCSETS, state); err != nil {
-		t.Fatal(err)
-	}
-	modes := terminalModes(fd)
-	if modes[ssh.IUTF8] != 1 {
-		t.Fatal("IUTF8 not forwarded")
-	}
-	if modes[ssh.VERASE] != 0x08 {
-		t.Fatalf("erase %d, want 8", modes[ssh.VERASE])
-	}
-	state.Iflag &^= unix.IUTF8
-	if err := unix.IoctlSetTermios(fd, unix.TCSETS, state); err != nil {
-		t.Fatal(err)
-	}
-	if terminalModes(fd)[ssh.IUTF8] != 0 {
-		t.Fatal("IUTF8 reported while disabled")
+	for _, enabled := range []uint32{0, 1} {
+		for _, erase := range []uint8{0x08, 0x15, 0x1f, 0x7f} {
+			state.Iflag = state.Iflag&^unix.IUTF8 | enabled*unix.IUTF8
+			state.Cc[unix.VERASE] = erase
+			if err := unix.IoctlSetTermios(fd, unix.TCSETS, state); err != nil {
+				t.Fatal(err)
+			}
+			modes := terminalModes(fd)
+			if modes[ssh.IUTF8] != enabled || modes[ssh.VERASE] != uint32(erase) {
+				t.Fatalf("got IUTF8=%d VERASE=%d, want %d/%d", modes[ssh.IUTF8], modes[ssh.VERASE], enabled, erase)
+			}
+		}
 	}
 }
 

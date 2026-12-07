@@ -53,6 +53,28 @@ func TestPlainConfigExportRemovesCredentials(t *testing.T) {
 	}
 }
 
+func TestPlainExportPortRoundTrip(t *testing.T) {
+	for _, port := range []int{0, 1, 22, 2222, 32768, 65535} {
+		entries := map[string]Connection{"server": {Host: "example.com", User: "alice", Port: port}}
+		data, err := Export(entries, credentials.Store{}, nil)
+		if err != nil {
+			t.Fatalf("port %d: %v", port, err)
+		}
+		b, err := DecodeExport(data, nil)
+		if err != nil {
+			t.Fatalf("port %d: %v", port, err)
+		}
+		want := port
+		if port == 0 {
+			want = 22
+		}
+		if got := b.Connections["server"].Port; got != want {
+			t.Fatalf("port %d: decoded %d, want %d", port, got, want)
+		}
+		b.Clear()
+	}
+}
+
 func TestEncryptedConfigExportMigratesToDifferentMasterKey(t *testing.T) {
 	entries, source := exportFixture(t)
 	// Legacy sudo envelopes used only the connection alias as additional data.

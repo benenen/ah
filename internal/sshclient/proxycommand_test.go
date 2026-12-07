@@ -166,12 +166,10 @@ func TestExpandHomeTilde(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err := expandHome("~")
-	if err != nil || got != home {
-		t.Fatalf("expandHome(~) = %q, %v; want %q", got, err, home)
-	}
-	sub, err := expandHome("~/.ssh/known_hosts")
-	if err != nil || sub != filepath.Join(home, ".ssh", "known_hosts") {
-		t.Fatalf("expandHome(~/...) = %q, %v", sub, err)
+	for _, suffix := range []string{"", "/", "/.ssh/known_hosts", "/中文/空 格", "/dir/../file"} {
+		input := "~" + suffix
+		if got, err := expandHome(input); err != nil || got != filepath.Join(home, suffix) {
+			t.Fatalf("expandHome(%q) = %q, %v; home %q", input, got, err, home)
+		}
 	}
 }

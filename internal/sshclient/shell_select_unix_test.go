@@ -220,7 +220,18 @@ func TestWindowsPowerShellCommands(t *testing.T) {
 }
 
 func TestPowerShellCommandEncoding(t *testing.T) {
-	command := "Write-Output '中文' & \"%PATH%\""
+	for _, command := range []string{
+		"Write-Output '中文' & \"%PATH%\"",
+		"Write-Output '🦊'\nreturn",
+		"Write-Output 'Hello'\r\nGet-Location",
+		"& { Write-Output 'a | b' }",
+	} {
+		checkPowerShellCommandEncoding(t, command)
+	}
+}
+
+func checkPowerShellCommandEncoding(t *testing.T, command string) {
+	t.Helper()
 	wrapped := powerShellCommand("pwsh", command)
 	// Only base64 may sit between the quotes cmd.exe sees, so cmd metacharacters
 	// in the user's command never reach cmd.
@@ -232,8 +243,11 @@ func TestPowerShellCommandEncoding(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	lines := strings.Split(string(script), "\n")
-	if len(lines) != 5 || lines[1] != command || !strings.Contains(lines[0], "UTF8Encoding") || lines[2] != `} finally { $global:ahOk = $? }` || lines[3] != "} | Out-Default" || !strings.Contains(lines[4], "exit $LASTEXITCODE") {
+	header, body, _ := strings.Cut(string(script), "\n")
+	tail, preserved := strings.CutPrefix(body, command+"\n")
+	if !preserved || !strings.Contains(header, "UTF8Encoding") ||
+		!strings.HasPrefix(tail, "} finally { $global:ahOk = $? }\n} | Out-Default\n") ||
+		!strings.Contains(tail, "exit $LASTEXITCODE") {
 		t.Fatalf("script %q", script)
 	}
 }

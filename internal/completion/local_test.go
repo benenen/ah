@@ -4,7 +4,9 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
+	"unicode"
 )
 
 func TestLocalPaths(t *testing.T) {
@@ -28,5 +30,18 @@ func TestLocalPaths(t *testing.T) {
 	}
 	if _, err := LocalPaths("a\nb"); err == nil {
 		t.Fatal("control character in path must be rejected")
+	}
+}
+
+func TestLocalPathsRejectsAllUnicodeControls(t *testing.T) {
+	prefix := filepath.Join(t.TempDir(), "candidate")
+	for r := rune(0); r <= unicode.MaxRune; r++ {
+		if !unicode.IsControl(r) {
+			continue
+		}
+		got, err := LocalPaths(prefix + string(r))
+		if err == nil || !strings.Contains(err.Error(), "control characters") || len(got) != 0 {
+			t.Fatalf("%U produced %q, %v", r, got, err)
+		}
 	}
 }
