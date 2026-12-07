@@ -4,14 +4,12 @@
 
 ## 项目目标与现状
 
-ah 使用 Go 对 SSH client 做一层封装，提供 CLI 管理连接；连接配置以 TOML 文件持久化。核心命令包括 `list`、`new`、`rm`、`edit`，以及支持本地/远端互传的 `cp` 和 SQLite 复制历史查询与重跑。输入源路径和目标路径时支持 Tab 补全，包括远程目录。
-
-当前已实现 Go CLI、连接配置、SSH/SFTP、复制与补全。命令用法见 README.md，依赖版本以 go.mod 为准。本项目未要求接入 LLM。
+ah 是用 Go 编写的 SSH 连接管理 CLI，使用 TOML 保存连接。当前命令见 [README.md](README.md)。
 
 ## 工作准则
 
 - 先检查现状，说明影响实现的假设；常规可逆选择自行推进，关键需求歧义再询问。
-- 简单优先：围绕上述 CLI 实现，除已授权的 SQLite 复制历史外，不提前添加服务端、其他数据库、Web UI 或 LLM。
+- 范围限于 CLI 和 SQLite 复制历史。服务端、其他数据库、Web UI 或 LLM 需要另行授权。
 - 精确修改：保留用户改动，避免无关重构；未经授权不执行破坏性操作。
 - 目标驱动：确定可验证结果，完成与改动相关的构建、检查和测试，如实报告未验证部分。
 - 写或审 Go 代码前读 [代码检查清单](docs/agents-dot-md/code-checklist.md)。
@@ -38,7 +36,7 @@ ah 使用 Go 对 SSH client 做一层封装，提供 CLI 管理连接；连接�
 
 ## 模块文档索引
 <!-- MODULES:START -->
-- [系统架构](docs/agents-dot-md/architecture.md) — 调整包边界或 SSH/SFTP 调用链前读取；以下是当前职责划分。
+- [系统架构](docs/agents-dot-md/architecture.md) — 调整包边界或 SSH/SFTP 调用链前读取。
 - [Go 代码检查清单](docs/agents-dot-md/code-checklist.md) — 写或审 Go 代码时读取；按改动适用项验证。
 - [开发环境](docs/agents-dot-md/environment.md) — 配置测试环境、凭据或发布流程时读取。
 - [功能契约](docs/agents-dot-md/requirements.md) — 实现命令、TOML 配置、SFTP 复制或路径补全时读取；区分用户需求与初始约定。

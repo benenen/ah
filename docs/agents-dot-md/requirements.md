@@ -2,15 +2,7 @@
 
 > 实现命令、TOML 配置、SFTP 复制或路径补全时读取；区分用户需求与初始约定。
 
-## 已确定需求
-
-- 使用 Go 封装 SSH client，主要交付 CLI。
-- 管理多个命名连接，包含 list、new、rm、edit 命令。
-- 使用 TOML 文件保存连接。
-- cp 支持本地/远端四种方向；无 NAME: 前缀的路径为本地。
-- 每次复制记录 SQLite 历史，支持关键词模糊查询、显示命令与按 ID 重跑。
-- new/edit 可隐藏输入密码，以 AES-256-GCM 加密保存到 TOML；主密钥独立保存在本地受限文件。
-- 输入路径时支持 Tab 补全，覆盖复制源端与目标端的本地和远程路径。
+完整命令与选项见[命令参考](../cli.md)。本页记录实现兼容性与验收边界。
 
 ## 命令契约
 
@@ -102,7 +94,7 @@ SSH 统一拨号路径用于 connect/c/cp/远程补全；第一跳本机解析�
 
 每个连接支持 sudo 布尔开关、独立加密的 sudo_password 和可选绝对路径 sftp_server。new/edit --sudo 设置开关，--sudo=false 关闭；--sudo-password 隐藏输入并加密保存，--clear-sudo-password 删除，仅保存密码不自动开启。sudo 密码密文使用 name/sudo AAD，不能与 SSH 密码互换，不得保存明文。
 统一 SSH 层用于 connect/c/远程命令/cp/补全。sudo 请求密码时，优先用保存密码，否则交互终端手动输入；非交互不提示，免密sudo不发密码。使用 sudo -S 自定义随机提示，仅在收到提示时向 stdin 发密码；root ready 标记之后才转发业务输入或SFTP包。PTY模式处理合并流，认证期间关闭回显，成功后恢复回显；认证后 stderr 实时转发。
-管理员 shell 使用 root 的 /bin/sh -l；复制启动root独立sftp-server（常见路径探测，可覆盖），不改变本地文件操作身份。要求服务器账户有相应sudo权限，不改sudoers；仅internal-sftp不足以完成此模式。sudo认证/初始化需限时、支持取消，失败不回退普通用户。
+sudo 交互 shell 默认使用 root 的 bash 登录会话，可用 `--sudo-shell` 设置。若该 shell 不可用，回退到 `/bin/sh -l`。远端复制使用独立的 root `sftp-server`，本地操作沿用当前用户。要求服务器账户有相应sudo权限，不改sudoers；仅internal-sftp不足以完成此模式。sudo认证/初始化需限时、支持取消，失败不回退普通用户。
 
 兼容旧 proxy 字符串（与 proxies 互斥）、socks5h URL、代理 URL 认证和 --no-sudo。代理 URL 认证信息原样存储，不属于加密密码。旧 sudo 密文按旧连接名绑定解密，新密码使用独立 sudo 绑定；不再隐式复用 SSH 密码。
 
@@ -138,7 +130,7 @@ IPv6 使用方括号。明确填写 0.0.0.0 才监听所有 IPv4 网卡，不采
 单条记录文件损坏（或文件名不是合法 ID）时只将该条标为 corrupt 并附原因，不得因此让整份列表失败；corrupt 记录无法核验或停止其工作进程，也不根据残留 PID 杀进程。
 状态和日志保存在用户配置目录 ah/forwards（目录 0700，文件 0600），不随 --config 分组。
 取消、SSH 断开和转发错误必须释放监听、SSH、活动 TCP 和 goroutine；支持双向半关闭。
-目标拨号受 --timeout 限制，已建立连接不受其时长限制；目标连接或数据传输失败结束转发，不自动重连/开机恢复。
+目标拨号受 `--timeout` 限制。已建立连接不限时。单次连接错误按下文的 `--continue-on-error` 处理。自动重连需显式启用。
 
 `forward start ID` 按原 ID 后台启动 stopped/failed 转发，拒绝重复启动活动转发；
 `forward restart ID` 先等待活动转发停止，再按原 ID 后台启动，stopped/failed 则直接启动。

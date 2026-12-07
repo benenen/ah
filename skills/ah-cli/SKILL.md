@@ -123,7 +123,7 @@ ah f nas 1080 -D -d            # SOCKS5 代理
 ah f nas 9000 3000 -R -d       # 服务器 127.0.0.1:9000 → 本机 3000
 ```
 
-`-L`（默认）/`-D`/`-R` 选择转发类型，`f ls` 的 TYPE 列显示对应参数。`-D` 的域名由服务器解析，客户端必须用 `socks5h://127.0.0.1:1080` 或 `curl --socks5-hostname`，写 `socks5://` 会在本机解析内网域名而失败；单个目标失败不结束代理，原因看 `ah/forwards/ID.log`。`-R` 的服务器侧监听默认只在回环，对外监听需要 sshd `GatewayPorts`；目标失败会结束转发。不要擅自让 `-D` 监听 `0.0.0.0`。
+`-L`（默认）/`-D`/`-R` 选择转发类型，`f ls` 的 TYPE 列显示对应参数。`-D` 的域名由服务器解析，客户端必须用 `socks5h://127.0.0.1:1080` 或 `curl --socks5-hostname`，写 `socks5://` 会在本机解析内网域名而失败；单个目标失败不结束代理，原因看 `ah/forwards/ID.log`。`-R` 的服务器侧监听默认只在回环，对外监听需要 sshd `GatewayPorts`；单个目标失败默认只断开该连接。仅在用户授权公开监听时将 `-D` 绑定到 `0.0.0.0`。
 
 `forward/f NAME LOCAL TARGET` 的 LOCAL 是本地监听地址，TARGET 是 SSH 服务器侧访问的目标地址；只写端口时两端均默认 `127.0.0.1`。目标端口不是 SSH 登录端口。显式填写 `0.0.0.0:8080` 才监听所有 IPv4 网卡；IPv6 使用 `[::1]:8080`。复用连接的认证、代理和主机密钥校验，转发不执行 shell 或 sudo。
 
@@ -133,14 +133,7 @@ ah f nas 9000 3000 -R -d       # 服务器 127.0.0.1:9000 → 本机 3000
 
 MySQL 客户端必须写 `127.0.0.1`：写 `localhost` 会被当作 unix socket，绕过隧道去连本机（`ERROR 2002 ... Can't connect to local MySQL server through socket`）；`psql`、`redis-cli` 写 `127.0.0.1` 即走 TCP，浏览器只能访问本机端口。Web 场景请求的 `Host` 是 `127.0.0.1`，按域名分站或 HTTPS 证书校验会不匹配，需要 `curl -H 'Host: ...'` 或 `--resolve`。数据库账号的 host 匹配同理——服务端看到的来源是 SSH 服务器（服务与 sshd 同机时是 `127.0.0.1`），不是运行 ah 的机器。
 
-目标不可达时客户端报错常常误导（连接被重置、`reading initial communication packet` 丢包），真实原因在 `f ls` 的 `error` 列——**任何一次失败连接之后再查一次 `f ls`**：
-
-- `dial 127.0.0.1:PORT: connect: connection refused`：SSH 没连上，核对连接配置（`-d` 时这条会直接打印）。
-- `ssh: rejected: administratively prohibited`：远端 sshd 关了 TCP 转发，远端设 `AllowTcpForwarding yes` 后 `f start ID`。
-- `ssh: rejected: connect failed ("Connection refused")`：目标服务没在监听，或端口写错。
-- `ssh: rejected: connect failed ("Name does not resolve")`：目标主机名在服务器侧解析不了。
-
-其中 `AllowTcpForwarding no` 最容易被误判：`f -d` 会成功返回 ID、`f ls` 立刻看还是 `running`（监听和 SSH 都正常），只有真有客户端连进来才暴露，别据此断定隧道可用。
+客户端连不通目标时，用 `ah f ls` 核对隧道状态，再用 `ah f logs ID` 查看后台转发的实际错误。前台转发将错误写到 stderr。目标连接失败时状态仍可能是 `running`。若日志显示 `administratively prohibited`，检查 sshd 转发权限。若是 `Connection refused` 或 `Name does not resolve`，从 SSH 服务器检查目标端口和域名。
 
 用完按用户意图收尾：`f kill ID` 保留记录供下次 `f start ID`，或 `f kill ID && f rm ID` 清理。`-d` 起的转发会在用户配置目录 `ah/forwards/` 留下记录，别默默留着不报。隧道不随机器重启恢复。各服务的完整示例见 `docs/internal-services-over-ssh.md`，独立安装此 skill 时按本节操作即可。
 

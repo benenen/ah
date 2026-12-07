@@ -52,18 +52,17 @@ ah f rm --all        # 删除全部停止/失败的记录；加 -f 连运行中�
 | 数据库账号的 host 匹配 | 服务端看到的来源，是 **sshd 发起连接时使用的那个地址**。目标写 `127.0.0.1:3306`（服务与 sshd 同机）时来源就是 `127.0.0.1`，`'app'@'localhost'` 这类账号可用；目标写另一台主机时来源是 SSH 服务器自己的地址，需要 `'app'@'%'` 或对应网段的账号。 |
 | 不能隧道 UDP | 通道只承载 TCP。DNS、WireGuard、部分游戏/语音协议这类 UDP 服务无法用转发。 |
 
-## 故障判定：先看 `f ls`，不要先怀疑服务
+## 客户端无法连通时
 
-目标不可达时，**客户端拿到的往往是个误导性的错误**（连接被重置、握手包读不到），真实原因只有 ah 知道。任何一次失败的连接之后，`f ls` 的 `error` 列会给出确切原因：
+用 `ah f ls` 核对转发状态，再用 `ah f logs ID` 查看后台转发日志。前台转发将错误写到 stderr。
 
-| `f ls` 里的 error | 含义 | 处理 |
-| --- | --- | --- |
-| `dial tcp 127.0.0.1:2222: connect: connection refused` | SSH 没连上（端口/主机不对，或 sshd 未运行） | 核对连接配置；`-d` 时这条会直接打印 |
-| `ssh: rejected: administratively prohibited ("open failed")` | 远端 sshd 关闭了 TCP 转发 | 远端 SSH 配置里设 `AllowTcpForwarding yes` 后 `f start ID` |
-| `ssh: rejected: connect failed ("Connection refused")` | 目标服务没在监听，或端口写错 | 在 SSH 服务器上确认服务与端口 |
-| `ssh: rejected: connect failed ("Name does not resolve")` | 目标主机名在服务器侧解析不了 | 用服务器能解析的名字或 IP |
+| 日志错误 | 检查位置 |
+| --- | --- |
+| `administratively prohibited` | sshd 的 TCP 转发权限 |
+| `Connection refused` | SSH 服务器能否连到目标端口 |
+| `Name does not resolve` | SSH 服务器能否解析目标域名 |
 
-**注意顺序**：`AllowTcpForwarding no` 时 `f -d` 会成功返回 ID、`f ls` 立刻看还是 `running`——因为监听和 SSH 连接都正常，只有真正有客户端连进来才暴露。此时客户端报的是 MySQL `ERROR 2013 ... Lost connection to MySQL server at 'reading initial communication packet'` 这类"像服务本身有问题"的错误，很容易查错方向。**再跑一次 `f ls`**，状态会变成 `failed` 并带上原因。
+`f -d` 返回 ID 表示 SSH 和监听已就绪。连入监听端口后，sshd 才拨号访问目标。单次目标失败默认只写日志，`f ls` 仍可能显示 `running`。要在此类错误后停止转发，请显式使用 `--continue-on-error=false`。
 
 ## 远端需要满足的条件
 
