@@ -22,17 +22,7 @@ func (a *app) directoryCommand(sync bool) *cobra.Command {
 				return err
 			}
 			if sync {
-				if !backup {
-					if cmd.Flags().Changed("backup-keep") {
-						return fmt.Errorf("--backup-keep requires --backup")
-					}
-					mode.BackupKeep = 0
-				} else if mode.BackupKeep < 1 || mode.BackupKeep > 1000 {
-					return fmt.Errorf("--backup-keep must be between 1 and 1000")
-				}
-				var err error
-				mode.BandwidthLimit, err = transfer.ParseBandwidthLimit(bwlimit)
-				if err != nil {
+				if err := mode.setBackupAndBandwidth(cmd, backup, bwlimit); err != nil {
 					return err
 				}
 			}

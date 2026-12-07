@@ -102,13 +102,7 @@ func (a *app) execCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			names := []string{}
-			filter := connectionFilter{tags: tags}
-			for _, name := range sortedNames(entries) {
-				if filter.match(name, entries[name]) {
-					names = append(names, name)
-				}
-			}
+			names := (connectionFilter{tags: tags}).names(entries)
 			if len(names) == 0 {
 				return fmt.Errorf("no connections match the selected tags")
 			}
@@ -144,24 +138,13 @@ func (a *app) execBatch(cmd *cobra.Command, names []string, entries map[string]c
 	defer cancel()
 	output := &execOutput{cancel: cancel}
 	results := make([]execResult, len(names))
-	queue := make(chan int, len(names))
-	for i := range names {
-		queue <- i
-	}
-	close(queue)
-	var workers sync.WaitGroup
-	for range min(jobs, len(names)) {
-		workers.Go(func() {
-			for i := range queue {
-				if ctx.Err() != nil {
-					results[i] = execResult{name: names[i], status: "not-run", exit: -1, err: ctx.Err()}
-					continue
-				}
-				results[i] = a.execHost(ctx, names[i], entries[names[i]], command, scriptData, timeout, output, cmd.OutOrStdout(), cmd.ErrOrStderr(), jsonOutput)
-			}
-		})
-	}
-	workers.Wait()
+	forEachHost(names, jobs, func(i int, name string) {
+		if err := ctx.Err(); err != nil {
+			results[i] = execResult{name: name, status: "not-run", exit: -1, err: err}
+			return
+		}
+		results[i] = a.execHost(ctx, name, entries[name], command, scriptData, timeout, output, cmd.OutOrStdout(), cmd.ErrOrStderr(), jsonOutput)
+	})
 	counts := map[string]int{}
 	for _, result := range results {
 		counts[result.status]++

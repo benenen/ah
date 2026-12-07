@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"strings"
-	"sync"
 	"text/tabwriter"
 	"time"
 
@@ -70,13 +69,7 @@ func (a *app) doctorCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			var names []string
-			filter := connectionFilter{tags: tags}
-			for _, name := range sortedNames(entries) {
-				if filter.match(name, entries[name]) {
-					names = append(names, name)
-				}
-			}
+			names := (connectionFilter{tags: tags}).names(entries)
 			if len(names) == 0 {
 				return fmt.Errorf("no connections match the selected tags")
 			}
@@ -94,32 +87,20 @@ func (a *app) doctorBatch(cmd *cobra.Command, names []string, entries map[string
 	ctx := cmd.Context()
 	reports := make([]doctorReport, len(names))
 	errs := make([]error, len(names))
-	queue := make(chan int, len(names))
-	for i := range names {
-		queue <- i
-	}
-	close(queue)
-	var workers sync.WaitGroup
-	for range min(jobs, len(names)) {
-		workers.Go(func() {
-			for i := range queue {
-				name := names[i]
-				if ctx.Err() != nil {
-					reports[i] = doctorReport{Name: name, Error: ctx.Err().Error()}
-					errs[i] = ctx.Err()
-					continue
-				}
-				worker := &cobra.Command{}
-				worker.SetContext(ctx)
-				worker.SetIn(strings.NewReader(""))
-				worker.SetOut(io.Discard)
-				worker.SetErr(io.Discard)
-				c := entries[name]
-				reports[i], errs[i] = a.diagnoseHost(ctx, worker, name, &c, false)
-			}
-		})
-	}
-	workers.Wait()
+	forEachHost(names, jobs, func(i int, name string) {
+		if err := ctx.Err(); err != nil {
+			reports[i] = doctorReport{Name: name, Error: err.Error()}
+			errs[i] = err
+			return
+		}
+		worker := &cobra.Command{}
+		worker.SetContext(ctx)
+		worker.SetIn(strings.NewReader(""))
+		worker.SetOut(io.Discard)
+		worker.SetErr(io.Discard)
+		c := entries[name]
+		reports[i], errs[i] = a.diagnoseHost(ctx, worker, name, &c, false)
+	})
 
 	readyCount := 0
 	for _, r := range reports {

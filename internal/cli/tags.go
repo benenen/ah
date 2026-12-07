@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"sync"
 
 	"github.com/benenen/ah/internal/config"
 	"github.com/spf13/cobra"
@@ -58,6 +59,33 @@ func removeTags(tags, remove []string) ([]string, error) {
 type connectionFilter struct {
 	tags     []string
 	keywords []string
+}
+
+func (f connectionFilter) names(entries map[string]config.Connection) []string {
+	var names []string
+	for _, name := range sortedNames(entries) {
+		if f.match(name, entries[name]) {
+			names = append(names, name)
+		}
+	}
+	return names
+}
+
+func forEachHost(names []string, jobs int, run func(int, string)) {
+	queue := make(chan int, len(names))
+	for i := range names {
+		queue <- i
+	}
+	close(queue)
+	var workers sync.WaitGroup
+	for range min(jobs, len(names)) {
+		workers.Go(func() {
+			for i := range queue {
+				run(i, names[i])
+			}
+		})
+	}
+	workers.Wait()
 }
 
 func (f connectionFilter) match(name string, c config.Connection) bool {

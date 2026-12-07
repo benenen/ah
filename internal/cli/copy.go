@@ -30,6 +30,35 @@ type copyMode struct {
 	Exclude                  []string
 }
 
+func (m *copyMode) setBackupAndBandwidth(cmd *cobra.Command, backup bool, bandwidth string) error {
+	switch {
+	case !backup && cmd.Flags().Changed("backup-keep"):
+		return fmt.Errorf("--backup-keep requires --backup")
+	case !backup:
+		m.BackupKeep = 0
+	case m.BackupKeep < 1 || m.BackupKeep > 1000:
+		return fmt.Errorf("--backup-keep must be between 1 and 1000")
+	}
+	var err error
+	m.BandwidthLimit, err = transfer.ParseBandwidthLimit(bandwidth)
+	return err
+}
+
+func (m copyMode) treeOptions(sameFilesystem bool) transfer.TreeOptions {
+	return transfer.TreeOptions{
+		Options: transfer.Options{
+			Resume:         m.Resume,
+			PreserveTimes:  m.PreserveTimes,
+			Fast:           m.Fast,
+			BandwidthLimit: m.BandwidthLimit,
+			Force:          m.Force,
+			BackupKeep:     m.BackupKeep,
+		},
+		Exclude:        m.Exclude,
+		SameFilesystem: sameFilesystem,
+	}
+}
+
 func (a *app) copyCommand() *cobra.Command {
 	var mode copyMode
 	var backup, dryRun bool
@@ -43,17 +72,7 @@ func (a *app) copyCommand() *cobra.Command {
 		if len(mode.Exclude) > 0 && !mode.Recursive {
 			return fmt.Errorf("--exclude requires --recursive")
 		}
-		if !backup {
-			if cmd.Flags().Changed("backup-keep") {
-				return fmt.Errorf("--backup-keep requires --backup")
-			}
-			mode.BackupKeep = 0
-		} else if mode.BackupKeep < 1 || mode.BackupKeep > 1000 {
-			return fmt.Errorf("--backup-keep must be between 1 and 1000")
-		}
-		var err error
-		mode.BandwidthLimit, err = transfer.ParseBandwidthLimit(bwlimit)
-		if err != nil {
+		if err := mode.setBackupAndBandwidth(cmd, backup, bwlimit); err != nil {
 			return err
 		}
 		cwd, err := os.Getwd()
@@ -214,32 +233,23 @@ func (a *app) performCopyWithClients(cmd *cobra.Command, src, dst transfer.Endpo
 		progress = bar.update
 		finishBar = bar.finish
 	}
-	options := transfer.Options{
-		Resume:         mode.Resume,
-		PreserveTimes:  mode.PreserveTimes,
-		Fast:           mode.Fast,
-		BandwidthLimit: mode.BandwidthLimit,
-		Force:          mode.Force,
-		BackupKeep:     mode.BackupKeep,
-		Progress:       progress,
-	}
+	// Two endpoints on one connection name share a filesystem.
+	tree := mode.treeOptions(src.Name == dst.Name)
+	tree.Progress = progress
 	if !mode.Recursive {
 		unchanged := false
-		options.Unchanged = func(string) { unchanged = true }
-		n, err := transfer.Copy(cmd.Context(), sourceClient, targetClient, src.Path, dst.Path, options)
+		tree.Options.Unchanged = func(string) { unchanged = true }
+		n, err := transfer.Copy(cmd.Context(), sourceClient, targetClient, src.Path, dst.Path, tree.Options)
 		finishBar()
 		return n, nil, unchanged, err
 	}
-	tree := transfer.TreeOptions{
-		Options:  options,
-		Exclude:  mode.Exclude,
-		Excluded: func(p string) { finishBar(); _, _ = fmt.Fprintf(cmd.ErrOrStderr(), "Excluded %s\n", p) },
-		// Two endpoints on one connection name share a filesystem.
-		SameFilesystem: src.Name == dst.Name,
-		Skipped: func(p string, m os.FileMode) {
-			finishBar()
-			_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "Skipped %s (%s)\n", p, skippedKind(m))
-		},
+	tree.Excluded = func(p string) {
+		finishBar()
+		_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "Excluded %s\n", p)
+	}
+	tree.Skipped = func(p string, m os.FileMode) {
+		finishBar()
+		_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "Skipped %s (%s)\n", p, skippedKind(m))
 	}
 	if dst.Name == "" {
 		tree.CheckTarget = a.protectHistoryPath
@@ -414,7 +424,7 @@ func (a *app) previewCopy(cmd *cobra.Command, source, target string, mode copyMo
 		return fmt.Errorf("destination: %w", err)
 	}
 	defer closeTarget()
-	opts := transfer.TreeOptions{Options: transfer.Options{Resume: mode.Resume, PreserveTimes: mode.PreserveTimes, Fast: mode.Fast, Force: mode.Force, BackupKeep: mode.BackupKeep}, Exclude: mode.Exclude, SameFilesystem: src.Name == dst.Name}
+	opts := mode.treeOptions(src.Name == dst.Name)
 	if dst.Name == "" {
 		opts.CheckTarget = a.protectHistoryPath
 	}
@@ -500,7 +510,7 @@ func (a *app) copyMultiple(cmd *cobra.Command, sources []string, target string, 
 			if err != nil {
 				return fmt.Errorf("source %s: %w", source, err)
 			}
-			opts := transfer.TreeOptions{Options: transfer.Options{Resume: mode.Resume, PreserveTimes: mode.PreserveTimes, Fast: mode.Fast, Force: mode.Force, BackupKeep: mode.BackupKeep}, Exclude: mode.Exclude, SameFilesystem: src.Name == dst.Name}
+			opts := mode.treeOptions(src.Name == dst.Name)
 			if dst.Name == "" {
 				opts.CheckTarget = a.protectHistoryPath
 			}
@@ -558,13 +568,7 @@ func (a *app) copyByTag(cmd *cobra.Command, tags, sources []string, target strin
 	if err != nil {
 		return err
 	}
-	var names []string
-	filter := connectionFilter{tags: tags}
-	for _, name := range sortedNames(entries) {
-		if filter.match(name, entries[name]) {
-			names = append(names, name)
-		}
-	}
+	names := (connectionFilter{tags: tags}).names(entries)
 	if len(names) == 0 {
 		return fmt.Errorf("no connections match the selected tags")
 	}
@@ -592,7 +596,7 @@ func (a *app) copyByTag(cmd *cobra.Command, tags, sources []string, target strin
 					closeTarget()
 					return err
 				}
-				opts := transfer.TreeOptions{Options: transfer.Options{Resume: mode.Resume, PreserveTimes: mode.PreserveTimes, Fast: mode.Fast, Force: mode.Force, BackupKeep: mode.BackupKeep}, Exclude: mode.Exclude}
+				opts := mode.treeOptions(false)
 				if err := transfer.Plan(cmd.Context(), nil, tc, src.Path, dst.Path, mode.Recursive, opts, func(e transfer.PlanEntry) error {
 					_, err := fmt.Fprintf(cmd.OutOrStdout(), "[%s] %s\t%q -> %q\n", name, e.Action, e.Source, name+":"+e.Target)
 					return err
@@ -607,26 +611,14 @@ func (a *app) copyByTag(cmd *cobra.Command, tags, sources []string, target strin
 	}
 	ctx := cmd.Context()
 	results := make([]batchCopyResult, len(names))
-	queue := make(chan int, len(names))
-	for i := range names {
-		queue <- i
-	}
-	close(queue)
 	var outMu sync.Mutex
-	var workers sync.WaitGroup
-	for range min(jobs, len(names)) {
-		workers.Go(func() {
-			for i := range queue {
-				name := names[i]
-				if ctx.Err() != nil {
-					results[i] = batchCopyResult{name: name, status: "not-run", err: ctx.Err()}
-					continue
-				}
-				results[i] = a.copyHost(ctx, cmd, name, sources, remotePath, mode, cwd, &outMu)
-			}
-		})
-	}
-	workers.Wait()
+	forEachHost(names, jobs, func(i int, name string) {
+		if err := ctx.Err(); err != nil {
+			results[i] = batchCopyResult{name: name, status: "not-run", err: err}
+			return
+		}
+		results[i] = a.copyHost(ctx, cmd, name, sources, remotePath, mode, cwd, &outMu)
+	})
 	counts := map[string]int{}
 	table := tabwriter.NewWriter(cmd.ErrOrStderr(), 0, 4, 2, ' ', 0)
 	if _, err := fmt.Fprintln(table, "NAME\tSTATUS\tERROR"); err != nil {

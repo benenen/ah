@@ -53,11 +53,7 @@ func (a *app) pickCommand() *cobra.Command {
 		}
 		filter := connectionFilter{tags: tags}
 		state := &connectionPicker{entries: entries, query: []rune(query)}
-		for _, name := range sortedNames(entries) {
-			if filter.match(name, entries[name]) {
-				state.names = append(state.names, name)
-			}
-		}
+		state.names = filter.names(entries)
 		if len(state.names) == 0 {
 			return fmt.Errorf("no connections match the selected tags")
 		}

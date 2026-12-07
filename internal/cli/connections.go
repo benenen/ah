@@ -27,12 +27,7 @@ func (a *app) listCommand() *cobra.Command {
 				return err
 			}
 			filter.keywords = args
-			var names []string
-			for _, name := range sortedNames(entries) {
-				if filter.match(name, entries[name]) {
-					names = append(names, name)
-				}
-			}
+			names := filter.names(entries)
 			if jsonOutput {
 				type row struct {
 					Name  string   `json:"name"`
@@ -194,48 +189,25 @@ func (a *app) editCommand() *cobra.Command {
 			if !ok {
 				return fmt.Errorf("connection %q does not exist", args[0])
 			}
-			if cmd.Flags().Changed("jump") {
-				c.Jump = changes.Jump
+			setString := func(flag string, field *string, value string, clear bool) {
+				if clear {
+					*field = ""
+				} else if cmd.Flags().Changed(flag) {
+					*field = value
+				}
 			}
-			if clearJump {
-				c.Jump = ""
-			}
+			setString("jump", &c.Jump, changes.Jump, clearJump)
 			if cmd.Flags().Changed("sudo") {
 				c.Sudo = changes.Sudo
 			}
 			if noSudo {
 				c.Sudo = false
 			}
-			if cmd.Flags().Changed("sftp-server") {
-				c.SFTPServer = changes.SFTPServer
-			}
-			if clearSFTPServer {
-				c.SFTPServer = ""
-			}
-			if cmd.Flags().Changed("sudo-shell") {
-				c.SudoShell = changes.SudoShell
-			}
-			if clearSudoShell {
-				c.SudoShell = ""
-			}
-			if cmd.Flags().Changed("term") {
-				c.Term = changes.Term
-			}
-			if clearTerm {
-				c.Term = ""
-			}
-			if cmd.Flags().Changed("shell") {
-				c.Shell = changes.Shell
-			}
-			if clearShell {
-				c.Shell = ""
-			}
-			if cmd.Flags().Changed("keepalive") {
-				c.KeepAlive = changes.KeepAlive
-			}
-			if clearKeepAlive {
-				c.KeepAlive = ""
-			}
+			setString("sftp-server", &c.SFTPServer, changes.SFTPServer, clearSFTPServer)
+			setString("sudo-shell", &c.SudoShell, changes.SudoShell, clearSudoShell)
+			setString("term", &c.Term, changes.Term, clearTerm)
+			setString("shell", &c.Shell, changes.Shell, clearShell)
+			setString("keepalive", &c.KeepAlive, changes.KeepAlive, clearKeepAlive)
 			if sudoPassword {
 				c.SudoPassword = encryptedSudo
 			}
@@ -250,18 +222,8 @@ func (a *app) editCommand() *cobra.Command {
 				c.Proxies = nil
 				c.Proxy = ""
 			}
-			if cmd.Flags().Changed("proxy-command") {
-				c.ProxyCommand = changes.ProxyCommand
-			}
-			if clearProxyCommand {
-				c.ProxyCommand = ""
-			}
-			if cmd.Flags().Changed("host-key-alias") {
-				c.HostKeyAlias = changes.HostKeyAlias
-			}
-			if clearHostKeyAlias {
-				c.HostKeyAlias = ""
-			}
+			setString("proxy-command", &c.ProxyCommand, changes.ProxyCommand, clearProxyCommand)
+			setString("host-key-alias", &c.HostKeyAlias, changes.HostKeyAlias, clearHostKeyAlias)
 			if cmd.Flags().Changed("host") {
 				c.Host = changes.Host
 			}
@@ -271,12 +233,7 @@ func (a *app) editCommand() *cobra.Command {
 			if cmd.Flags().Changed("port") {
 				c.Port = changes.Port
 			}
-			if cmd.Flags().Changed("identity-file") {
-				c.IdentityFile = changes.IdentityFile
-			}
-			if clearIdentityFile {
-				c.IdentityFile = ""
-			}
+			setString("identity-file", &c.IdentityFile, changes.IdentityFile, clearIdentityFile)
 			if password {
 				c.Password = encrypted
 			}
@@ -297,12 +254,7 @@ func (a *app) editCommand() *cobra.Command {
 				c.Tags = tags
 			}
 			c.Tags = normalizeTags(append(c.Tags, addTags...))
-			if cmd.Flags().Changed("note") {
-				c.Note = changes.Note
-			}
-			if clearNote {
-				c.Note = ""
-			}
+			setString("note", &c.Note, changes.Note, clearNote)
 			if err := c.Validate(); err != nil {
 				return err
 			}
