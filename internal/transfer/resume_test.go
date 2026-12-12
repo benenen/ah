@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -89,6 +90,12 @@ func TestResumeInterruptedCopy(t *testing.T) {
 }
 
 func TestResumeRejectsCorruptPartialAndChangedSource(t *testing.T) {
+	for _, offset := range []int64{0, 1, 128*1024 - 1, 128 * 1024, 256*1024 - 1} {
+		t.Run(fmt.Sprint(offset), func(t *testing.T) { checkCorruptPartial(t, offset) })
+	}
+}
+
+func checkCorruptPartial(t *testing.T, offset int64) {
 	dir := t.TempDir()
 	source := filepath.Join(dir, "source")
 	target := filepath.Join(dir, "target")
@@ -113,7 +120,7 @@ func TestResumeRejectsCorruptPartialAndChangedSource(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := partial.WriteAt([]byte("tampered"), 0); err != nil {
+	if _, err := partial.WriteAt([]byte("b"), offset); err != nil {
 		t.Fatal(err)
 	}
 	if err := partial.Close(); err != nil {

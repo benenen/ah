@@ -50,29 +50,9 @@ func Plan(ctx context.Context, src, dst *sftp.Client, source, target string, rec
 	if !info.IsDir() && !info.Mode().IsRegular() {
 		return fmt.Errorf("source must be a regular file or directory")
 	}
-	if ti, e := tf.Stat(target); e == nil && ti.IsDir() {
-		base := sf.base(source)
-		if base == "." || base == ".." || base == sf.separator() {
-			if canonSource, canonErr := canonicalExistingPath(sf, source); canonErr == nil {
-				base = sf.base(canonSource)
-			}
-		}
-		target = tf.join(target, base)
-	} else if e != nil && !os.IsNotExist(e) {
-		return e
-	}
-	if info.IsDir() && opts.SameFilesystem {
-		canonSource, err := canonicalExistingPath(sf, source)
-		if err != nil {
-			return fmt.Errorf("resolve source: %w", err)
-		}
-		canonTarget, err := canonicalTargetPath(tf, target)
-		if err != nil {
-			return fmt.Errorf("resolve destination: %w", err)
-		}
-		if withinDirectory(tf, canonSource, canonTarget) {
-			return fmt.Errorf("cannot copy directory into itself")
-		}
+	target, err = copyDestination(sf, tf, source, target, info.IsDir() && opts.SameFilesystem)
+	if err != nil {
+		return err
 	}
 	if err = tf.requirePublish(opts.Options); err != nil {
 		return err

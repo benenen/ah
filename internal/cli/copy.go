@@ -97,7 +97,7 @@ func (a *app) copyCommand() *cobra.Command {
 			return a.copyMultiple(cmd, sources, target, mode, cwd, dryRun)
 		}
 		if dryRun {
-			return a.previewCopy(cmd, sources[0], target, mode, cwd)
+			return a.previewCopy(cmd, sources[0], target, mode, cwd, false)
 		}
 		return a.copyWithHistory(cmd, sources[0], target, mode, cwd)
 	}}
@@ -199,30 +199,12 @@ func (a *app) copyWithStore(cmd *cobra.Command, store *history.Store, source, ta
 // performCopy returns a tree summary only for recursive copies, and reports
 // whether a single file was left alone because it already matched.
 func (a *app) performCopy(cmd *cobra.Command, source, target string, mode copyMode, cwd string) (int64, *transfer.TreeResult, bool, error) {
-	src, err := resolveCopyEndpoint(source, cwd)
+	pair, err := a.openCopyPair(cmd, source, target, cwd, mode)
 	if err != nil {
 		return 0, nil, false, err
 	}
-	dst, err := resolveCopyEndpoint(target, cwd)
-	if err != nil {
-		return 0, nil, false, err
-	}
-	if !mode.Sync {
-		if err := a.protectHistoryDestination(src, dst); err != nil {
-			return 0, nil, false, err
-		}
-	}
-	sourceClient, closeSource, err := a.openCopyEndpoint(cmd, src, cwd)
-	if err != nil {
-		return 0, nil, false, fmt.Errorf("source: %w", err)
-	}
-	defer closeSource()
-	targetClient, closeTarget, err := a.openCopyEndpoint(cmd, dst, cwd)
-	if err != nil {
-		return 0, nil, false, fmt.Errorf("destination: %w", err)
-	}
-	defer closeTarget()
-	return a.performCopyWithClients(cmd, src, dst, sourceClient, targetClient, mode, true)
+	defer pair.close()
+	return a.performCopyWithClients(cmd, pair.src, pair.dst, pair.sc, pair.tc, mode, true)
 }
 
 func (a *app) performCopyWithClients(cmd *cobra.Command, src, dst transfer.Endpoint, sourceClient, targetClient *sftp.Client, mode copyMode, showProgress bool) (int64, *transfer.TreeResult, bool, error) {
@@ -402,36 +384,36 @@ func (a *app) protectHistoryPath(target string) error {
 	return nil
 }
 
-func (a *app) previewCopy(cmd *cobra.Command, source, target string, mode copyMode, cwd string) error {
+type copyPair struct {
+	src, dst transfer.Endpoint
+	sc, tc   *sftp.Client
+	close    func()
+}
+
+func (a *app) openCopyPair(cmd *cobra.Command, source, target, cwd string, mode copyMode) (*copyPair, error) {
 	src, err := resolveCopyEndpoint(source, cwd)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	dst, err := resolveCopyEndpoint(target, cwd)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	if err := a.protectHistoryDestination(src, dst); err != nil {
-		return err
+	if !mode.Sync {
+		if err := a.protectHistoryDestination(src, dst); err != nil {
+			return nil, err
+		}
 	}
 	sc, closeSource, err := a.openCopyEndpoint(cmd, src, cwd)
 	if err != nil {
-		return fmt.Errorf("source: %w", err)
+		return nil, fmt.Errorf("source: %w", err)
 	}
-	defer closeSource()
 	tc, closeTarget, err := a.openCopyEndpoint(cmd, dst, cwd)
 	if err != nil {
-		return fmt.Errorf("destination: %w", err)
+		closeSource()
+		return nil, fmt.Errorf("destination: %w", err)
 	}
-	defer closeTarget()
-	opts := mode.treeOptions(src.Name == dst.Name)
-	if dst.Name == "" {
-		opts.CheckTarget = a.protectHistoryPath
-	}
-	return transfer.Plan(cmd.Context(), sc, tc, src.Path, dst.Path, mode.Recursive, opts, func(e transfer.PlanEntry) error {
-		_, err := fmt.Fprintf(cmd.OutOrStdout(), "%s\t%q -> %q\n", e.Action, e.Source, e.Target)
-		return err
-	})
+	return &copyPair{src, dst, sc, tc, func() { closeTarget(); closeSource() }}, nil
 }
 
 func requireDestinationDirectory(client *sftp.Client, dst transfer.Endpoint) error {

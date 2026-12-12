@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -105,8 +106,22 @@ func TestPlanRejectsSymlinkAndRelativeSelfCopy(t *testing.T) {
 	if err := os.Symlink(realSrc, linkSrc); err != nil {
 		t.Fatal(err)
 	}
-	err := Plan(context.Background(), nil, nil, realSrc, filepath.Join(linkSrc, "sub", "into"), true, TreeOptions{SameFilesystem: true}, func(PlanEntry) error { return nil })
-	if err == nil {
-		t.Fatal("Plan accepted symlink self-copy")
+	opts := TreeOptions{SameFilesystem: true}
+	for _, src := range []string{realSrc, linkSrc} {
+		for _, root := range []string{realSrc, linkSrc} {
+			for _, rel := range []string{"new", "sub/new", "sub/missing/new"} {
+				dst := filepath.Join(root, rel)
+				preview := Plan(t.Context(), nil, nil, src, dst, true, opts, func(PlanEntry) error { return nil })
+				_, copyErr := CopyTree(t.Context(), nil, nil, src, dst, opts)
+				for _, err := range []error{preview, copyErr} {
+					if err == nil || !strings.Contains(err.Error(), "into itself") {
+						t.Fatalf("%s -> %s: %v", src, dst, err)
+					}
+				}
+				if _, err := os.Lstat(dst); !os.IsNotExist(err) {
+					t.Fatalf("created %s: %v", dst, err)
+				}
+			}
+		}
 	}
 }

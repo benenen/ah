@@ -31,7 +31,7 @@ func (a *app) directoryCommand(sync bool) *cobra.Command {
 				return err
 			}
 			if !sync || dryRun {
-				return a.diffDirectories(cmd, args[0], args[1], mode, cwd, sync)
+				return a.previewCopy(cmd, args[0], args[1], mode, cwd, sync)
 			}
 			return a.copyWithHistory(cmd, args[0], args[1], mode, cwd)
 		},
@@ -49,42 +49,25 @@ func (a *app) directoryCommand(sync bool) *cobra.Command {
 	return cmd
 }
 
-func (a *app) diffDirectories(cmd *cobra.Command, source, target string, mode copyMode, cwd string, syncing bool) error {
-	src, err := resolveCopyEndpoint(source, cwd)
+func (a *app) previewCopy(cmd *cobra.Command, source, target string, mode copyMode, cwd string, syncing bool) error {
+	p, err := a.openCopyPair(cmd, source, target, cwd, mode)
 	if err != nil {
 		return err
 	}
-	dst, err := resolveCopyEndpoint(target, cwd)
-	if err != nil {
-		return err
+	defer p.close()
+	opts := mode.treeOptions(p.src.Name == p.dst.Name)
+	if p.dst.Name == "" {
+		opts.CheckTarget = a.protectHistoryPath
 	}
-	sc, closeSource, err := a.openCopyEndpoint(cmd, src, cwd)
-	if err != nil {
-		return fmt.Errorf("source: %w", err)
-	}
-	defer closeSource()
-	tc, closeTarget, err := a.openCopyEndpoint(cmd, dst, cwd)
-	if err != nil {
-		return fmt.Errorf("destination: %w", err)
-	}
-	defer closeTarget()
-	opts := transfer.SyncOptions{
-		TreeOptions: transfer.TreeOptions{
-			Options:        transfer.Options{Fast: mode.Fast, BackupKeep: mode.BackupKeep},
-			SameFilesystem: src.Name == dst.Name,
-			Exclude:        mode.Exclude,
-		},
-		Delete: mode.Delete,
-	}
-	return transfer.DiffDirectories(cmd.Context(), sc, tc, src.Path, dst.Path, opts, func(e transfer.PlanEntry) error {
+	emit := func(e transfer.PlanEntry) error {
 		if syncing && e.Action == "target-only" {
 			e.Action = "retain"
 			if mode.Delete {
 				e.Action = "delete"
 			}
 		}
-		if syncing && dst.Name == "" && (e.Action == "add" || e.Action == "modify" || e.Action == "mkdir" || e.Action == "delete") {
-			if err := a.protectHistoryPath(e.Target); err != nil {
+		if syncing && opts.CheckTarget != nil && (e.Action == "add" || e.Action == "modify" || e.Action == "mkdir" || e.Action == "delete") {
+			if err := opts.CheckTarget(e.Target); err != nil {
 				return err
 			}
 		}
@@ -93,5 +76,9 @@ func (a *app) diffDirectories(cmd *cobra.Command, source, target string, mode co
 			return fmt.Errorf("file type conflict: %s", e.Target)
 		}
 		return err
-	})
+	}
+	if mode.Sync {
+		return transfer.DiffDirectories(cmd.Context(), p.sc, p.tc, p.src.Path, p.dst.Path, transfer.SyncOptions{TreeOptions: opts, Delete: mode.Delete}, emit)
+	}
+	return transfer.Plan(cmd.Context(), p.sc, p.tc, p.src.Path, p.dst.Path, mode.Recursive, opts, emit)
 }

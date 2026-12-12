@@ -120,30 +120,8 @@ func resumeFile(ctx context.Context, tf filesystem, source, target string, in tr
 	if err != nil {
 		return n, err
 	}
-	if opts.PreserveTimes {
-		if err = tf.Chtimes(tmp, info.ModTime(), info.ModTime()); err != nil {
-			return n, fmt.Errorf("set destination timestamps: %w", err)
-		}
-	}
-	if err = ctx.Err(); err != nil {
+	if err := tf.publish(ctx, tmp, target, info, opts); err != nil {
 		return n, err
-	}
-	if opts.BackupKeep > 0 {
-		saved, e := tf.backup(target, opts.BackupKeep, opts.protect)
-		if e != nil {
-			return n, e
-		}
-		if opts.savedAs != nil {
-			*opts.savedAs = saved
-		}
-	}
-	if opts.replace() {
-		err = tf.PosixRename(tmp, target)
-	} else {
-		err = tf.Link(tmp, target)
-	}
-	if err != nil {
-		return n, fmt.Errorf("publish destination: %w", err)
 	}
 	published = true
 	if !opts.replace() {

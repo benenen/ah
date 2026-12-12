@@ -74,15 +74,14 @@ func CopyTree(ctx context.Context, src, dst *sftp.Client, source, target string,
 	if err != nil {
 		return result, fmt.Errorf("stat source: %w", err)
 	}
+	if !info.IsDir() && !info.Mode().IsRegular() {
+		return result, fmt.Errorf("source must be a regular file or directory: %s", source)
+	}
+	target, err = copyDestination(sourceFS, targetFS, source, target, info.IsDir() && opts.SameFilesystem)
+	if err != nil {
+		return result, err
+	}
 	if !info.IsDir() {
-		if !info.Mode().IsRegular() {
-			return result, fmt.Errorf("source must be a regular file or directory: %s", source)
-		}
-		if targetInfo, statErr := targetFS.Stat(target); statErr == nil && targetInfo.IsDir() {
-			target = targetFS.join(target, sourceFS.base(source))
-		} else if statErr != nil && !os.IsNotExist(statErr) {
-			return result, fmt.Errorf("stat destination: %w", statErr)
-		}
 		if err = targetFS.requirePublish(opts.Options); err != nil {
 			return result, err
 		}
@@ -104,31 +103,6 @@ func CopyTree(ctx context.Context, src, dst *sftp.Client, source, target string,
 			result.Files = 1
 		}
 		return result, err
-	}
-
-	if targetInfo, statErr := targetFS.Stat(target); statErr == nil && targetInfo.IsDir() {
-		base := sourceFS.base(source)
-		if base == "." || base == ".." || base == sourceFS.separator() {
-			if canonSource, canonErr := canonicalExistingPath(sourceFS, source); canonErr == nil {
-				base = sourceFS.base(canonSource)
-			}
-		}
-		target = targetFS.join(target, base)
-	} else if statErr != nil && !os.IsNotExist(statErr) {
-		return result, fmt.Errorf("stat destination: %w", statErr)
-	}
-	if opts.SameFilesystem {
-		canonSource, err := canonicalExistingPath(sourceFS, source)
-		if err != nil {
-			return result, fmt.Errorf("resolve source: %w", err)
-		}
-		canonTarget, err := canonicalTargetPath(targetFS, target)
-		if err != nil {
-			return result, fmt.Errorf("resolve destination: %w", err)
-		}
-		if withinDirectory(targetFS, canonSource, canonTarget) {
-			return result, fmt.Errorf("cannot copy directory %s into itself (%s)", source, target)
-		}
 	}
 	if existing, statErr := targetFS.Lstat(target); statErr == nil {
 		if !opts.replace() {
@@ -337,4 +311,33 @@ func canonicalTargetPath(f filesystem, p string) (string, error) {
 		resolved = f.join(resolved, suffix[i])
 	}
 	return resolved, nil
+}
+
+// copyDestination applies cp's basename rule before checking the actual landing path.
+func copyDestination(sf, tf filesystem, source, target string, checkOverlap bool) (string, error) {
+	if targetInfo, statErr := tf.Stat(target); statErr == nil && targetInfo.IsDir() {
+		base := sf.base(source)
+		if base == "." || base == ".." || base == sf.separator() {
+			if canonSource, canonErr := canonicalExistingPath(sf, source); canonErr == nil {
+				base = sf.base(canonSource)
+			}
+		}
+		target = tf.join(target, base)
+	} else if statErr != nil && !os.IsNotExist(statErr) {
+		return "", fmt.Errorf("stat destination: %w", statErr)
+	}
+	if checkOverlap {
+		canonSource, err := canonicalExistingPath(sf, source)
+		if err != nil {
+			return "", fmt.Errorf("resolve source: %w", err)
+		}
+		canonTarget, err := canonicalTargetPath(tf, target)
+		if err != nil {
+			return "", fmt.Errorf("resolve destination: %w", err)
+		}
+		if withinDirectory(tf, canonSource, canonTarget) {
+			return "", fmt.Errorf("cannot copy directory %s into itself (%s)", source, target)
+		}
+	}
+	return target, nil
 }

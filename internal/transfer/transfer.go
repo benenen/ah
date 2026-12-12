@@ -325,30 +325,8 @@ func copyOrSkip(ctx context.Context, sourceFS, targetFS filesystem, source, targ
 		return n, fmt.Errorf("close destination: %w", err)
 	}
 	outputClosed = true
-	if opts.PreserveTimes {
-		if err = targetFS.Chtimes(tmp, info.ModTime(), info.ModTime()); err != nil {
-			return n, fmt.Errorf("set destination timestamps: %w", err)
-		}
-	}
-	if err = ctx.Err(); err != nil {
+	if err := targetFS.publish(ctx, tmp, target, info, opts); err != nil {
 		return n, err
-	}
-	if opts.BackupKeep > 0 {
-		saved, err := targetFS.backup(target, opts.BackupKeep, opts.protect)
-		if err != nil {
-			return n, err
-		}
-		if opts.savedAs != nil {
-			*opts.savedAs = saved
-		}
-	}
-	if force {
-		err = targetFS.PosixRename(tmp, target)
-	} else {
-		err = targetFS.Link(tmp, target)
-	}
-	if err != nil {
-		return n, fmt.Errorf("publish destination: %w", err)
 	}
 	if !force {
 		if err = targetFS.Remove(tmp); err != nil {
@@ -357,6 +335,38 @@ func copyOrSkip(ctx context.Context, sourceFS, targetFS filesystem, source, targ
 	}
 	published = true
 	return n, nil
+}
+
+// publish makes a closed staging file visible. After a hard link, the caller
+// still owns the temporary name and handles cleanup according to the copy mode.
+func (targetFS filesystem) publish(ctx context.Context, tmp, target string, info os.FileInfo, opts Options) error {
+	if opts.PreserveTimes {
+		if err := targetFS.Chtimes(tmp, info.ModTime(), info.ModTime()); err != nil {
+			return fmt.Errorf("set destination timestamps: %w", err)
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if opts.BackupKeep > 0 {
+		saved, err := targetFS.backup(target, opts.BackupKeep, opts.protect)
+		if err != nil {
+			return err
+		}
+		if opts.savedAs != nil {
+			*opts.savedAs = saved
+		}
+	}
+	var err error
+	if opts.replace() {
+		err = targetFS.PosixRename(tmp, target)
+	} else {
+		err = targetFS.Link(tmp, target)
+	}
+	if err != nil {
+		return fmt.Errorf("publish destination: %w", err)
+	}
+	return nil
 }
 
 // sameContent reports whether in (read from its current offset) and the file at

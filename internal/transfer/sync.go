@@ -4,11 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
 	"slices"
-	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -244,11 +244,7 @@ func planDirectories(ctx context.Context, sf, tf filesystem, source, target stri
 	for rel := range p.targetEntries {
 		keys[rel] = true
 	}
-	ordered := make([]string, 0, len(keys))
-	for rel := range keys {
-		ordered = append(ordered, rel)
-	}
-	sort.Strings(ordered)
+	ordered := slices.Sorted(maps.Keys(keys))
 	protected := protectedDirectories(p.sourceEntries, p.targetEntries)
 	for _, rel := range ordered {
 		if blockedParent(rel, p.sourceEntries) || blockedParent(rel, p.targetEntries) {
@@ -422,39 +418,23 @@ func canonicalDirectoryRoot(f filesystem, value string) (string, error) {
 	if err != nil && !os.IsNotExist(err) {
 		return "", err
 	}
-	existing := root
-	suffix := []string{}
-	for os.IsNotExist(err) {
-		parent := f.dir(existing)
-		if parent == existing {
-			return "", err
-		}
-		suffix = append(suffix, f.base(existing))
-		existing = parent
-		info, err = f.Stat(existing)
-	}
-	if err != nil {
-		return "", err
-	}
-	if !info.IsDir() {
-		return "", fmt.Errorf("parent is not a directory: %s", existing)
-	}
-	if f.client == nil {
-		existing, err = filepath.EvalSymlinks(existing)
-	} else {
-		existing, err = f.client.RealPath(existing)
-	}
-	if err != nil {
-		return "", err
-	}
-	for i := len(suffix) - 1; i >= 0; i-- {
-		existing = f.join(existing, suffix[i])
+	if err == nil {
+		return canonicalExistingPath(f, root)
 	}
 	// Only the target root may be missing; its parent must already exist.
-	if len(suffix) > 1 {
-		return "", fmt.Errorf("directory parent does not exist: %s", root)
+	parent := f.dir(root)
+	info, err = f.Stat(parent)
+	if err != nil {
+		return "", fmt.Errorf("directory parent %s: %w", parent, err)
 	}
-	return existing, nil
+	if !info.IsDir() {
+		return "", fmt.Errorf("parent is not a directory: %s", parent)
+	}
+	resolved, err := canonicalExistingPath(f, parent)
+	if err != nil {
+		return "", err
+	}
+	return f.join(resolved, f.base(root)), nil
 }
 
 func withinDirectory(f filesystem, root, name string) bool {
