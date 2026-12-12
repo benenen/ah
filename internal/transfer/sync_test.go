@@ -26,7 +26,11 @@ func putSyncFile(t *testing.T, root, name, data string) {
 }
 
 func TestDirectoryDiffBatchedPreviewMatchesLocal(t *testing.T) {
-	dir := t.TempDir()
+	// The test SFTP server preserves aliases like /var on macOS, while local paths resolve them.
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	source, target := filepath.Join(dir, "src"), filepath.Join(dir, "dst")
 	for i := range 34 {
 		name := fmt.Sprintf("file-%02d", i)
