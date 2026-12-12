@@ -340,3 +340,27 @@ func TestIsStaleAndRemoveStale(t *testing.T) {
 		t.Fatalf("lock file removed: %v", err)
 	}
 }
+
+func TestStaleClassification(t *testing.T) {
+	missing := filepath.Join(t.TempDir(), "missing.sock")
+	for _, status := range []string{"running", "starting", "failed", "stopped"} {
+		for _, socket := range []string{"", missing} {
+			for _, cancelled := range []bool{false, true} {
+				ctx, cancel := context.WithCancel(t.Context())
+				if cancelled {
+					cancel()
+				}
+				stale, err := IsStale(ctx, Record{Status: status, Socket: socket})
+				cancel()
+				probe := status == "running" || status == "starting" && socket != ""
+				var wantErr error
+				if probe && cancelled {
+					wantErr = context.Canceled
+				}
+				if stale != (probe && !cancelled) || !errors.Is(err, wantErr) {
+					t.Fatalf("%s socket=%q canceled=%v: stale=%v error=%v", status, socket, cancelled, stale, err)
+				}
+			}
+		}
+	}
+}

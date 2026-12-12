@@ -219,15 +219,16 @@ func TestWindowsPowerShellCommands(t *testing.T) {
 	}
 }
 
-func TestPowerShellCommandEncoding(t *testing.T) {
+func FuzzPowerShellCommandEncoding(f *testing.F) {
 	for _, command := range []string{
 		"Write-Output '中文' & \"%PATH%\"",
 		"Write-Output '🦊'\nreturn",
 		"Write-Output 'Hello'\r\nGet-Location",
 		"& { Write-Output 'a | b' }",
 	} {
-		checkPowerShellCommandEncoding(t, command)
+		f.Add(command)
 	}
+	f.Fuzz(checkPowerShellCommandEncoding)
 }
 
 func checkPowerShellCommandEncoding(t *testing.T, command string) {

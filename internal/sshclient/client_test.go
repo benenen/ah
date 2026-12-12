@@ -371,8 +371,11 @@ func TestPasswordOnlySkipsLocalIdentities(t *testing.T) {
 
 func TestDialRejectsInvalidOptionShell(t *testing.T) {
 	c := config.Connection{Host: "127.0.0.1", Port: 22, User: "tester"}
-	if _, err := sshclient.Dial(context.Background(), c, sshclient.Options{Shell: "bash;id"}); err == nil {
-		t.Fatal("Dial accepted invalid Options.Shell")
+	for _, r := range " ;|&$()<>*?[]{}'\"`\n\t" {
+		_, err := sshclient.Dial(t.Context(), c, sshclient.Options{Shell: "bash" + string(r) + "id"})
+		if err == nil || !strings.Contains(err.Error(), "invalid SSH shell") {
+			t.Fatalf("shell containing %q reached dial: %v", r, err)
+		}
 	}
 }
 
