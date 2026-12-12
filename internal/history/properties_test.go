@@ -123,3 +123,63 @@ func TestHistoryConnectionFilterUsesCharacterPrefixes(t *testing.T) {
 		}
 	}
 }
+
+func BenchmarkFindLastFailure(b *testing.B) {
+	s, err := Open(filepath.Join(b.TempDir(), "history.db"))
+	if err != nil {
+		b.Fatal(err)
+	}
+	defer s.Close()
+	_, err = s.db.Exec(`WITH RECURSIVE seq(n) AS (
+		VALUES(1) UNION ALL SELECT n+1 FROM seq WHERE n<100000
+	) INSERT INTO copy_history(source,destination,cwd,config_path,known_hosts,key_path,force,started_at,finished_at,status,search_paths)
+	SELECT 'a','b','','','','',0,n,n+1,CASE WHEN n=1 THEN 'failed' ELSE 'success' END,'a' FROM seq`)
+	if err != nil {
+		b.Fatal(err)
+	}
+	for b.Loop() {
+		got, err := s.SearchFiltered(b.Context(), "", 1, SearchOptions{Status: "failed"})
+		if err != nil || len(got) != 1 || got[0].ID != 1 {
+			b.Fatalf("got %v, %v", got, err)
+		}
+	}
+}
+
+func TestStatusSearchMatchesUnfilteredOrder(t *testing.T) {
+	ctx := t.Context()
+	s := openTestStore(t, filepath.Join(t.TempDir(), "history.db"))
+	statuses := []string{"failed", "success", "running", "canceled"}
+	for i := range 16 {
+		id, err := s.Begin(ctx, Record{Source: "src", Destination: "dst"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if status := statuses[i%len(statuses)]; status != "running" {
+			if err := s.Finish(ctx, id, 0, status, ""); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	all, err := s.Search(ctx, "", 100)
+	if err != nil || len(all) != 16 {
+		t.Fatalf("rows=%d err=%v", len(all), err)
+	}
+	for _, status := range statuses {
+		var want []int64
+		for _, r := range all {
+			if r.Status == status {
+				want = append(want, r.ID)
+			}
+		}
+		for limit := 1; limit <= len(want)+1; limit++ {
+			rows, err := s.SearchFiltered(ctx, "", limit, SearchOptions{Status: status})
+			var got []int64
+			for _, r := range rows {
+				got = append(got, r.ID)
+			}
+			if err != nil || !slices.Equal(got, want[:min(limit, len(want))]) {
+				t.Fatalf("%s limit %d got %v from %v: %v", status, limit, got, want, err)
+			}
+		}
+	}
+}

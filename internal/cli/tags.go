@@ -2,33 +2,67 @@ package cli
 
 import (
 	"fmt"
-	"sort"
+	"maps"
+	"slices"
 	"strings"
 	"sync"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/benenen/ah/internal/config"
 	"github.com/spf13/cobra"
 )
 
+// foldTag maps each SimpleFold cycle to one key, matching EqualFold
+// even for three-way folds like Σ, σ and ς.
+func foldTag(tag string) string {
+	return strings.Map(func(r rune) rune {
+		for r >= utf8.RuneSelf {
+			next := unicode.SimpleFold(r)
+			if next <= r {
+				r = next
+				break
+			}
+			r = next
+		}
+		if 'A' <= r && r <= 'Z' {
+			return r + 'a' - 'A'
+		}
+		return r
+	}, tag)
+}
+
 // normalizeTags trims each tag and drops case-insensitive duplicates, keeping
 // the first spelling, so `--tag prod,Prod` does not fail validation.
 func normalizeTags(tags []string) []string {
-	var out []string
+	if len(tags) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(tags))
+	var seen map[string]bool
+	if len(tags) > 8 {
+		seen = make(map[string]bool, len(tags))
+	}
 	for _, tag := range tags {
 		tag = strings.TrimSpace(tag)
 		if tag == "" {
 			continue
 		}
-		dup := false
-		for _, kept := range out {
-			if strings.EqualFold(kept, tag) {
-				dup = true
-				break
+		if seen == nil {
+			if (config.Connection{Tags: out}).HasTag(tag) {
+				continue
 			}
+		} else {
+			key := foldTag(tag)
+			if seen[key] {
+				continue
+			}
+			seen[key] = true
 		}
-		if !dup {
-			out = append(out, tag)
-		}
+		out = append(out, tag)
+	}
+	if len(out) == 0 {
+		return nil
 	}
 	return out
 }
@@ -36,22 +70,28 @@ func normalizeTags(tags []string) []string {
 // removeTags drops each named tag (case-insensitive) and reports names that
 // were not present, so a typo is not mistaken for success.
 func removeTags(tags, remove []string) ([]string, error) {
-	for _, r := range normalizeTags(remove) {
-		found := false
-		kept := tags[:0:0]
-		for _, tag := range tags {
-			if strings.EqualFold(tag, r) {
-				found = true
-				continue
-			}
-			kept = append(kept, tag)
+	remove = normalizeTags(remove)
+	if len(remove) == 0 {
+		return tags, nil
+	}
+	pending := make(map[string]bool, len(remove))
+	for _, r := range remove {
+		pending[foldTag(r)] = true
+	}
+	kept := slices.DeleteFunc(slices.Clone(tags), func(tag string) bool {
+		key := foldTag(tag)
+		if _, ok := pending[key]; !ok {
+			return false
 		}
-		if !found {
+		pending[key] = false
+		return true
+	})
+	for _, r := range remove {
+		if pending[foldTag(r)] {
 			return nil, fmt.Errorf("connection has no tag %q", r)
 		}
-		tags = kept
 	}
-	return tags, nil
+	return kept, nil
 }
 
 // connectionFilter selects connections carrying every tag and containing every
@@ -131,11 +171,6 @@ func (a *app) completeTags(existing bool) func(*cobra.Command, []string, string)
 				}
 			}
 		}
-		tags := make([]string, 0, len(seen))
-		for tag := range seen {
-			tags = append(tags, tag)
-		}
-		sort.Strings(tags)
-		return tags, directive
+		return slices.Sorted(maps.Keys(seen)), directive
 	}
 }

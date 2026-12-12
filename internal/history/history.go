@@ -92,6 +92,10 @@ func Open(path string) (*Store, error) {
 	if err == nil {
 		err = addColumns(db)
 	}
+	if err == nil {
+		// SQLite orders equal index keys by rowid (our INTEGER PRIMARY KEY id).
+		_, err = db.Exec("CREATE INDEX IF NOT EXISTS copy_history_status ON copy_history(status)")
+	}
 	if err != nil {
 		return nil, fmt.Errorf("initialize history database: %w", errors.Join(err, db.Close()))
 	}
