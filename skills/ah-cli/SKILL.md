@@ -141,6 +141,8 @@ MySQL 客户端必须写 `127.0.0.1`：写 `localhost` 会被当作 unix socket�
 
 先用 `f ls` 核对 ID、连接名和端口：`kill ID` 停止并保留记录；`start ID` 后台启动 stopped/failed 记录，运行中报错；`restart ID` 等待旧转发停止后后台启动，已停止时直接启动。start/restart 保留原 ID，恢复配置/密钥/known_hosts 路径、工作目录和超时，读取当前连接配置；显式全局选项可覆盖路径和超时。旧记录未保存的选项使用当前默认值，首次主机信任授权不随记录复用。
 
+`f ls`（含筛选和 JSON）会在筛选前静默删除无别名的过期记录及日志。停止或失败后保留 7 天，首次列出为 stale 后保留 24 小时，检测到恢复时重新计时。带别名的记录不自动清理。
+
 `f rm ID` 删除 stopped/failed 记录及日志；`f rm -f ID` 先停止 running/starting 转发再删除（控制通道不可达的 `stale` 记录会在警告后删除，不按 PID 杀进程）；`f rm --stale` 批量清理所有 `stale` 记录。仅在用户授权停止该转发时使用 `-f`。`f rm --all` 只清 stopped/failed，其余打印 Skipped；`f rm --all -f` 会停掉当前用户的全部转发，只在用户明确要求全部清理时使用，之前先 `f ls` 告诉用户会断开哪些运行中的转发。`f ls --running` / `--status` 可按状态筛选。记录不可读时只有 `-f` 能删，且会警告其工作进程可能仍在监听；应先查清是否有残留监听再删。顶层 `ah rm NAME` 删除的是连接配置，注意命令层级。
 
 记录与日志位于用户配置目录 `ah/forwards/`，不随 `--config` 分组。确认启动成功还需核对 `f ls` 状态；报告 ID 和实际监听地址。

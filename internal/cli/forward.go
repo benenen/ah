@@ -179,6 +179,8 @@ listening after individual client/target failures (--continue-on-error=true).`,
 	var statusFilter, groupFilter string
 	ls := &cobra.Command{
 		Use: "ls", Short: "List forwards and their status", Args: cobra.NoArgs,
+		Long: "List forwards and their status. Before filtering, remove unaliased records and logs " +
+			"after 7 days stopped or failed, or 24 hours since first observed stale.",
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if runningOnly {
 				statusFilter = "running"
@@ -190,7 +192,7 @@ listening after individual client/target failures (--continue-on-error=true).`,
 					return fmt.Errorf("invalid forward status %q (expected running, starting, stopped, failed, stale or corrupt)", statusFilter)
 				}
 			}
-			records, err := forward.List(cmd.Context())
+			records, err := forward.ListAndPrune(cmd.Context(), time.Now())
 			if err != nil {
 				return err
 			}

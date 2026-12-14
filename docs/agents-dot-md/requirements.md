@@ -126,7 +126,7 @@ IPv6 使用方括号。明确填写 0.0.0.0 才监听所有 IPv4 网卡，不采
 每次新建生成独立 ID，-d 后台运行（Linux/macOS），无 -d 保留前台和 Ctrl+C。
 后台只在 SSH 与本地监听准备完成后报告成功，不能交互索取密码；失败向调用方返回非零状态。
 `forward ls` 展示当前用户的前后台记录和运行状态，支持 `--status` / `--running` / `--group` 筛选，`--json` 输出稳定的 id/alias/group/type/name/listen/target/pid/status/started/error 字段；`forward` 支持 `--alias` 与 `--group` 标记记录；`forward kill ID_OR_ALIAS | --group GROUP` 通过带 ID 校验的私有控制通道取消并等待停止，`forward logs ID_OR_ALIAS [-f] [-n N]` 查看或跟踪后台转发日志。`forward profile add/ls/rm`（别名 `p`）在 `ah/forwards/profiles.toml` 管理可复用转发配置，`forward up/down ALIAS | --group GROUP` 批量启停后台转发。
-避免旧 PID 被复用时误杀其他进程。停止/失败记录保留，无法联系的 running 记录显示 stale。`kill`/`start`/`restart`/`rm` 支持按对应状态过滤的转发 ID Tab 补全。
+避免旧 PID 被复用时误杀其他进程。只有显式执行 `forward ls` 时才在筛选前静默清理过期记录和日志。无别名的 stopped/failed 按记录文件修改时间保留 7 天，控制通道不可达的 stale 自首次列出起保留 24 小时，检测到恢复后重置。带别名或显示为 running/starting/corrupt 的记录始终保留。锁忙或清理失败不影响列表输出。`kill`/`start`/`restart`/`rm` 支持按对应状态过滤的转发 ID Tab 补全。
 单条记录文件损坏（或文件名不是合法 ID）时只将该条标为 corrupt 并附原因，不得因此让整份列表失败；corrupt 记录无法核验或停止其工作进程，也不根据残留 PID 杀进程。
 状态和日志保存在用户配置目录 ah/forwards（目录 0700，文件 0600），不随 --config 分组。
 取消、SSH 断开和转发错误必须释放监听、SSH、活动 TCP 和 goroutine；支持双向半关闭。

@@ -364,3 +364,82 @@ func TestStaleClassification(t *testing.T) {
 		}
 	}
 }
+
+func TestListRetention(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("HOME", dir)
+	t.Setenv("XDG_CONFIG_HOME", dir)
+	ctx := context.Background()
+	for _, tc := range []struct {
+		status, alias string
+		days          int
+		expire        bool
+	}{
+		{"stopped", "", 6, false}, {"stopped", "", 7, true}, {"failed", "", 7, true},
+		{"failed", "keep", 30, false}, {"starting", "", 30, false},
+		{"running", "keep", 30, false},
+	} {
+		r, err := Allocate(Local, "dev", "8080", "80")
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.Started = time.Now().Add(-90 * 24 * time.Hour)
+		r.Status, r.Alias = tc.status, tc.alias
+		if err := r.Save(); err != nil {
+			t.Fatal(err)
+		}
+		p, _ := recordPath(r.ID)
+		info, err := os.Stat(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		now := info.ModTime().Add(time.Duration(tc.days) * 24 * time.Hour)
+		if _, err := ListAndPrune(ctx, now); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := Read(r.ID); os.IsNotExist(err) != tc.expire || (err != nil && !os.IsNotExist(err)) {
+			t.Fatalf("%+v: read error %v", tc, err)
+		}
+	}
+}
+
+func TestStaleRetention(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("HOME", dir)
+	t.Setenv("XDG_CONFIG_HOME", dir)
+	r, err := Allocate(Local, "dev", "8080", "80")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Status = "running"
+	r.Started = time.Now().Add(-30 * 24 * time.Hour)
+	if err := r.Save(); err != nil {
+		t.Fatal(err)
+	}
+	p, _ := recordPath(r.ID)
+	ctx := context.Background()
+	check := func(now time.Time, want int) {
+		t.Helper()
+		rows, err := ListAndPrune(ctx, now)
+		if err != nil || len(rows) != want || (want == 1 && rows[0].Status != "stale") {
+			t.Fatalf("rows=%v err=%v", rows, err)
+		}
+	}
+	check(time.Now(), 1)
+	info, err := os.Stat(p + ".stale")
+	if err != nil {
+		t.Fatal(err)
+	}
+	check(info.ModTime().Add(23*time.Hour), 1)
+	if pruneRecord(r, false, info.ModTime()) {
+		t.Fatal("removed recovered forward")
+	}
+	if _, err := os.Stat(p + ".stale"); !os.IsNotExist(err) {
+		t.Fatal("stale timer not reset")
+	}
+	check(time.Now(), 1)
+	check(time.Now().Add(25*time.Hour), 0)
+	if _, err := os.Stat(p + ".stale"); !os.IsNotExist(err) {
+		t.Fatal("left stale marker")
+	}
+}

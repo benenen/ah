@@ -141,7 +141,11 @@ func removeFiles(p string) error {
 	if err := os.Remove(strings.TrimSuffix(p, ".json") + ".log"); err != nil && !os.IsNotExist(err) {
 		return err
 	}
-	return os.Remove(p)
+	if err := os.Remove(p); err != nil {
+		return err
+	}
+	_ = os.Remove(p + ".stale")
+	return nil
 }
 
 func directory() (string, error) {
@@ -382,6 +386,15 @@ func control(ctx context.Context, r Record, action string) error {
 // read is reported with status "corrupt" instead of failing the whole listing;
 // its control socket is unknown, so its worker can be neither verified nor stopped.
 func List(ctx context.Context) ([]Record, error) {
+	return list(ctx, time.Time{})
+}
+
+// ListAndPrune applies retention only for explicit forward ls invocations.
+func ListAndPrune(ctx context.Context, now time.Time) ([]Record, error) {
+	return list(ctx, now)
+}
+
+func list(ctx context.Context, pruneAt time.Time) ([]Record, error) {
 	dir, err := directory()
 	if err != nil {
 		return nil, err
@@ -404,13 +417,15 @@ func List(ctx context.Context) ([]Record, error) {
 			records = append(records, Record{ID: id, Status: "corrupt", Error: err.Error()})
 			continue
 		}
-		if r.Status == "running" || (r.Status == "starting" && r.Socket != "") {
-			if err := control(ctx, r, "ping"); err != nil {
-				if ctx.Err() != nil {
-					return nil, ctx.Err()
-				}
-				r.Status = "stale"
-			}
+		stale, err := IsStale(ctx, r)
+		if err != nil {
+			return nil, err
+		}
+		if !pruneAt.IsZero() && r.Alias == "" && ctx.Err() == nil && pruneRecord(r, stale, pruneAt) {
+			continue
+		}
+		if stale {
+			r.Status = "stale"
 		}
 		records = append(records, r)
 	}

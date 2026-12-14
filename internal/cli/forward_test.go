@@ -478,3 +478,56 @@ func TestForwardDefaultsContinueOnErrorAndKeepAlive(t *testing.T) {
 		t.Fatalf("effectiveKeepAlive(demo) = %v; want 0", got)
 	}
 }
+
+func TestForwardListSilentCleanup(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("HOME", dir)
+	t.Setenv("XDG_CONFIG_HOME", dir)
+	var ids []string
+	for i := 0; i < 3; i++ {
+		r, err := forward.Allocate(forward.Local, "dev", "8080", "80")
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, r.ID)
+		r.Status = "failed"
+		if err := r.Save(); err != nil {
+			t.Fatal(err)
+		}
+		logPath, _ := forward.LogPath(r.ID)
+		old := time.Now().Add(-8 * 24 * time.Hour)
+		if err := os.Chtimes(strings.TrimSuffix(logPath, ".log")+".json", old, old); err != nil {
+			t.Fatal(err)
+		}
+		if i == 2 {
+			// A nonempty directory makes log removal fail even as root.
+			if err := os.Mkdir(logPath, 0700); err != nil {
+				t.Fatal(err)
+			}
+			logPath = filepath.Join(logPath, "child")
+		}
+		if err := os.WriteFile(logPath, nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	lock, err := forward.Lock(context.Background(), ids[1])
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Unlock()
+	if rows, err := forward.List(context.Background()); err != nil || len(rows) != 3 {
+		t.Fatalf("read-only list: %v %v", rows, err)
+	}
+	out, err := execute(t, "f", "ls", "--running", "--json")
+	if err != nil || strings.TrimSpace(out) != "[]" {
+		t.Fatalf("filtered JSON: %q %v", out, err)
+	}
+	logPath, _ := forward.LogPath(ids[0])
+	if _, err := os.Stat(logPath); !os.IsNotExist(err) {
+		t.Fatal("expired log remains")
+	}
+	out, err = execute(t, "f", "ls")
+	if err != nil || strings.Contains(out, ids[0]) || !strings.Contains(out, ids[1]) || !strings.Contains(out, ids[2]) || len(strings.Split(strings.TrimSpace(out), "\n")) != 3 {
+		t.Fatalf("table: %q %v", out, err)
+	}
+}
