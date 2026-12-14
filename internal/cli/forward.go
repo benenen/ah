@@ -266,7 +266,7 @@ listening after individual client/target failures (--continue-on-error=true).`,
 	}
 	killCmd.Flags().StringVar(&killGroup, "group", "", "stop all running or starting forwards in a group")
 	cmd.AddCommand(ls, killCmd)
-	cmd.AddCommand(a.forwardRemoveCommand(), a.forwardStartCommand(false), a.forwardStartCommand(true), a.forwardLogsCommand(), a.forwardProfileCommand(), a.forwardUpCommand(), a.forwardDownCommand())
+	cmd.AddCommand(a.forwardBrowserCommand(), a.forwardRemoveCommand(), a.forwardStartCommand(false), a.forwardStartCommand(true), a.forwardLogsCommand(), a.forwardProfileCommand(), a.forwardUpCommand(), a.forwardDownCommand())
 	return cmd
 }
 

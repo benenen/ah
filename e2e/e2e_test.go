@@ -40,6 +40,7 @@ func TestLab(t *testing.T) {
 		{"BatchExec", testBatchExec},
 		{"Pick", testPick},
 		{"Forwards", testForwards},
+		{"ForwardBrowser", testForwardBrowser},
 		{"SudoWithoutPassword", testSudoWithoutPassword},
 		{"SudoWithPassword", testSudoWithPassword},
 	}
@@ -491,5 +492,48 @@ func testSudoWithPassword(t *testing.T, l *lab) {
 	l.ok("cp", local, "ops:/root/ops.txt")
 	if got := l.remote("ops", "cat /root/ops.txt"); got != "via sudo sftp" {
 		t.Fatalf("sudo copy %q", got)
+	}
+}
+
+func testForwardBrowser(t *testing.T, l *lab) {
+	browser := filepath.Join(l.dir, "test browser")
+	const script = `#!/bin/sh
+set -eu
+for arg in "$@"; do
+    case "$arg" in
+        --user-data-dir=*) profile=${arg#*=} ;;
+        --proxy-server=socks5://127.0.0.1:*) addr=${arg#*://} ;;
+        --proxy-bypass-list=*) bypass=${arg#*=} ;;
+        http://*) page=$arg ;;
+    esac
+done
+test "$bypass" = '<-loopback>'
+test -d "$profile"
+test "$page" = 'http://web.internal:8080/?x=1&y=2'
+printf '%s\n%s\n' "$profile" "$addr" > browser-state
+curl -fsS --max-time 10 --noproxy '' --socks5-hostname "$addr" "$page" > browser-page
+`
+	if err := os.WriteFile(browser, []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	l.ok("f", "browser", "lab", "http://web.internal:8080/?x=1&y=2", "--browser", browser)
+	body, err := os.ReadFile(filepath.Join(l.dir, "browser-page"))
+	if err != nil || strings.TrimSpace(string(body)) != "internal-web-ok" {
+		t.Fatalf("browser page: %q %v", body, err)
+	}
+	state, err := os.ReadFile(filepath.Join(l.dir, "browser-state"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	profile, addr, ok := strings.Cut(strings.TrimSpace(string(state)), "\n")
+	if !ok {
+		t.Fatal("missing proxy address")
+	}
+	if _, err := os.Stat(profile); !os.IsNotExist(err) {
+		t.Fatal("browser profile remains")
+	}
+	if conn, err := net.DialTimeout("tcp", addr, time.Second); err == nil {
+		conn.Close()
+		t.Fatal("browser SOCKS proxy still listening")
 	}
 }

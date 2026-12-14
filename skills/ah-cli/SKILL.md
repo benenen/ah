@@ -119,6 +119,7 @@ ah f rm ID
 ah f rm -f ID
 ah f rm --all      # 清掉所有已停止/失败的记录
 ah f rm --all -f   # 连运行中的一起停掉并删除
+ah f browser nas https://app.internal/  # 独立 Chrome/Chromium 窗口，退出后自动停止临时代理
 ah f nas 1080 -D -d            # SOCKS5 代理
 ah f nas 9000 3000 -R -d       # 服务器 127.0.0.1:9000 → 本机 3000
 ```

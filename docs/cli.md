@@ -406,6 +406,17 @@ ah forward rm --all -f
 监听失败、SSH 断开、目标连接失败或数据传输错误会结束命令并返回非零退出码。
 `--timeout` 同时限制 SSH 建连及每次目标连接建立时间，不限制已建立连接的传输时长。
 
+### 用浏览器访问内网页面
+
+```sh
+ah f browser dev 'https://app.internal/report?year=2026&month=12'
+ah f browser dev http://127.0.0.1:8080/ --browser chromium
+```
+
+把 `dev` 换成已保存的 SSH 连接名。命令在本机 `127.0.0.1` 的随机端口开启临时 SOCKS5 代理，用独立的 Chrome 或 Chromium 窗口打开页面。网址里的 `127.0.0.1` 指 SSH 服务器。只接受 HTTP 和 HTTPS 网址，不允许在网址中嵌入用户名或密码。可用 `--browser` 指定浏览器可执行文件路径。
+
+保持终端运行。临时窗口不共享日常浏览器的登录状态。退出该浏览器进程后，代理自动停止并删除临时配置。按 Ctrl+C 或 SSH 断开也会关闭该浏览器。临时代理不写入 `ah f ls`。
+
 ### 动态 SOCKS5 与远程转发
 
 ```sh
